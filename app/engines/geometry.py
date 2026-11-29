@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
-from app.engines.adu import STATE_RULES
-from app.engines.utils import as_float, citation_from_row
+from sqlalchemy.orm import Session
+
+from app.engines.utils import as_float
+from app.law_registry import citation_for
 from app.models import Parcel, ZoneDistrict
+from app.provenance import citation_from_row
 from app.schemas import (
     AnalysisRequest,
     Citation,
@@ -12,6 +16,10 @@ from app.schemas import (
     GeometryResult,
     Verdict,
 )
+
+
+def _prefer(scope_value: Any, parcel_value: Any) -> Any:
+    return scope_value if scope_value is not None else parcel_value
 
 
 def _compare(
@@ -60,7 +68,13 @@ def _compare(
 
 
 def evaluate(
-    request: AnalysisRequest, zone: ZoneDistrict | None, parcel: Parcel | None
+    request: AnalysisRequest,
+    zone: ZoneDistrict | None,
+    parcel: Parcel | None,
+    *,
+    use_status: str = "unknown",
+    db: Session | None = None,
+    as_of: str | None = None,
 ) -> GeometryResult:
     result = GeometryResult()
     if not zone:
@@ -70,19 +84,26 @@ def evaluate(
         )
         return result
 
+    as_of = as_of or request.as_of
     scope = request.proposed_scope
-    zone_citation = citation_from_row(zone, f"{zone.code} development standards")
+    zone_citation = citation_from_row(zone, f"{zone.code} development standards", "ordinance")
     result.citations.append(zone_citation)
 
-    lot_area = as_float(scope.lot_area_sf) if scope else None
-    lot_area = lot_area or as_float(parcel.lot_area_sf) if parcel else lot_area
-    width = as_float(scope.lot_width_ft) if scope else None
-    width = width or as_float(parcel.lot_width_ft) if parcel else width
-    depth = as_float(scope.lot_depth_ft) if scope else None
-    depth = depth or as_float(parcel.lot_depth_ft) if parcel else depth
+    lot_area = _prefer(
+        as_float(scope.lot_area_sf) if scope else None,
+        as_float(parcel.lot_area_sf) if parcel else None,
+    )
+    width = _prefer(
+        as_float(scope.lot_width_ft) if scope else None,
+        as_float(parcel.lot_width_ft) if parcel else None,
+    )
+    depth = _prefer(
+        as_float(scope.lot_depth_ft) if scope else None,
+        as_float(parcel.lot_depth_ft) if parcel else None,
+    )
 
     assumed_dimensions = False
-    if not width or not depth:
+    if width is None or depth is None:
         if lot_area and lot_area > 0:
             depth_ratio = 1.25
             width = math.sqrt(lot_area / depth_ratio)
@@ -92,23 +113,42 @@ def evaluate(
             width = depth = None
 
     proposed_sf = as_float(scope.proposed_sf) if scope else None
+    explicit_total = as_float(scope.total_floor_area_sf) if scope else None
+    explicit_footprint = as_float(scope.footprint_sf) if scope else None
     stories = as_float(scope.stories) if scope else None
     proposed_height = as_float(scope.height_ft) if scope else None
+    height_assumed = False
     if proposed_height is None and stories is not None:
         proposed_height = stories * 10.0
+        height_assumed = True
 
-    proposed_footprint = proposed_sf
-    if proposed_sf is not None and stories and stories > 0:
+    total_floor_area: float | None
+    if explicit_total is not None:
+        total_floor_area = explicit_total
+    elif explicit_footprint is not None and stories and stories > 0:
+        total_floor_area = explicit_footprint * stories
+    else:
+        total_floor_area = proposed_sf
+
+    proposed_footprint: float | None
+    if explicit_footprint is not None:
+        proposed_footprint = explicit_footprint
+    elif proposed_sf is not None and stories and stories > 0:
         proposed_footprint = proposed_sf / stories
-    total_floor_area = proposed_sf
-    if total_floor_area is None and proposed_footprint is not None and stories:
-        total_floor_area = proposed_footprint * stories
+    else:
+        proposed_footprint = proposed_sf
 
-    envelope: dict[str, object] = {
+    envelope: dict[str, Any] = {
         "lot_area_sf": lot_area,
         "lot_width_ft": round(width, 1) if width else None,
         "lot_depth_ft": round(depth, 1) if depth else None,
         "dimensions_assumed": assumed_dimensions,
+        "area_basis": (
+            "explicit total/footprint fields"
+            if explicit_total is not None or explicit_footprint is not None
+            else "proposed_sf interpreted as total floor area"
+        ),
+        "height_assumed_from_stories": height_assumed,
         "assumption": (
             "Rectangular lot with depth = 1.25 x width; replace with surveyed "
             "dimensions for a defensible envelope."
@@ -129,20 +169,46 @@ def evaluate(
             "side": as_float(scope.side_setback_ft),
             "rear": as_float(scope.rear_setback_ft),
         }
-    adu_override = bool(scope and scope.proposed_structure == "detached_adu")
-    for side, label in (("front", "Front setback"), ("side", "Side setback"), ("rear", "Rear setback")):
+
+    structure = scope.proposed_structure if scope else "other"
+    conversion = bool(scope.conversion_in_place) if scope else False
+    is_adu = (
+        structure in {"detached_adu", "attached_adu"}
+        or "dwelling_unit" in str(request.intended_use).lower()
+        or request.intended_use.upper() in {"ADU", "JADU"}
+    )
+    adu_override = bool(is_adu and scope)
+
+    setback_citation = citation_for(db, "setback_ft") if db else None
+    if setback_citation is None:
+        from app.law_registry import registry_citation
+
+        setback_citation = registry_citation("setback_ft")
+    result.citations.append(setback_citation)
+
+    for side, label in (
+        ("front", "Front setback"),
+        ("side", "Side setback"),
+        ("rear", "Rear setback"),
+    ):
         limit = required[side]
         check_citation = zone_citation
         detail = "Proposed setback below the district minimum normally needs a variance."
         if adu_override and side in {"side", "rear"} and limit is not None:
-            limit = min(limit, 4.0)
-            check_citation = STATE_RULES["setback_ft"]
-            detail = (
-                "State law caps the required side/rear setback for a new detached "
-                "ADU at four feet (Gov. Code § 66314(d)(7)); the district standard "
-                "cannot exceed it."
-            )
-            result.citations.append(check_citation)
+            if conversion:
+                limit = 0.0
+                detail = (
+                    "Gov. Code section 66314(d)(7) requires no setback for an in-place "
+                    "conversion of an existing living area or accessory structure."
+                )
+            else:
+                limit = min(limit, 4.0)
+                detail = (
+                    "Gov. Code section 66314(d)(7) caps side and rear setbacks at four "
+                    "feet for an ADU that is not an in-place conversion; the district "
+                    "standard cannot exceed it."
+                )
+            check_citation = setback_citation
         result.checks.append(
             _compare(
                 label,
@@ -155,12 +221,16 @@ def evaluate(
             )
         )
 
-    if width and depth:
+    if width is not None and depth is not None:
         legal_side_limit = required["side"]
         legal_rear_limit = required["rear"]
         if adu_override:
-            legal_side_limit = min(legal_side_limit or 4.0, 4.0)
-            legal_rear_limit = min(legal_rear_limit or 4.0, 4.0)
+            if conversion:
+                legal_side_limit = 0.0
+                legal_rear_limit = 0.0
+            else:
+                legal_side_limit = min(legal_side_limit or 4.0, 4.0)
+                legal_rear_limit = min(legal_rear_limit or 4.0, 4.0)
         legal_side = max(legal_side_limit or 0, proposed_setbacks.get("side") or 0)
         legal_front = max(required["front"] or 0, proposed_setbacks.get("front") or 0)
         legal_rear = max(legal_rear_limit or 0, proposed_setbacks.get("rear") or 0)
@@ -182,18 +252,12 @@ def evaluate(
             "sf",
             "max",
             zone_citation,
-            (
-                f"FAR limit {zone.max_far:g} x {lot_area:g} sf lot"
-                if zone.max_far and lot_area
-                else None
-            ),
+            (f"FAR limit {zone.max_far:g} x {lot_area:g} sf lot" if zone.max_far and lot_area else None),
         )
     )
 
     max_coverage_sf = (
-        lot_area * zone.max_lot_coverage_pct / 100
-        if lot_area and zone.max_lot_coverage_pct
-        else None
+        lot_area * zone.max_lot_coverage_pct / 100 if lot_area and zone.max_lot_coverage_pct else None
     )
     envelope["max_coverage_sf"] = round(max_coverage_sf, 1) if max_coverage_sf else None
     result.checks.append(
@@ -213,9 +277,7 @@ def evaluate(
     )
 
     envelope["max_height_ft"] = zone.max_height_ft
-    envelope["max_stories"] = (
-        math.floor(zone.max_height_ft / 10) if zone.max_height_ft else None
-    )
+    envelope["max_stories"] = math.floor(zone.max_height_ft / 10) if zone.max_height_ft else None
     result.checks.append(
         _compare(
             "Height",
@@ -229,11 +291,11 @@ def evaluate(
     )
 
     verdicts = [check.verdict for check in result.checks]
-    if "does_not_fit" in verdicts:
+    if use_status == "prohibited":
         result.overall = "does_not_fit"
     elif "needs_variance" in verdicts:
         result.overall = "needs_variance"
-    elif "fits" in verdicts and all(v == "fits" for v in verdicts):
+    elif verdicts and all(v == "fits" for v in verdicts):
         result.overall = "fits"
 
     envelope_text = []
@@ -245,13 +307,13 @@ def evaluate(
             f"{envelope['buildable_depth_ft']:,.0f} ft deep) after required setbacks"
         )
     if max_far_area:
-        envelope_text.append(
-            f"floor area is capped near {max_far_area:,.0f} sf at the district FAR"
-        )
+        envelope_text.append(f"floor area is capped near {max_far_area:,.0f} sf at the district FAR")
     if zone.max_height_ft:
         envelope_text.append(f"height is capped at {zone.max_height_ft:g} ft")
     if envelope.get("dimensions_assumed"):
         envelope_text.append("lot dimensions were estimated and should be surveyed")
+    if as_of:
+        envelope_text.append(f"evaluated as of {as_of}")
 
     result.buildable_envelope = envelope
     result.plain_language = (

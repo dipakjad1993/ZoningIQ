@@ -7,6 +7,7 @@ venv/
 
 # Runtime data (never commit databases or secrets)
 *.db
+*.db.bak
 *.sqlite
 *.sqlite3
 .env

@@ -16,7 +16,7 @@
 <main>
   <section class="hero">
     <h1>What can I actually build here?</h1>
-    <p>Address in. Cited answer out. Every claim carries a source, an effective date, and a verification status.</p>
+    <p>Address in. Cited answer out. Every claim carries a source, an effective date, a checked-at timestamp and a verification class. Captured snapshots, never real-time.</p>
   </section>
 
   <section class="card">
@@ -28,11 +28,12 @@
         <label>APN / parcel ID <input name="apn" placeholder="DEMO-LA-001"></label>
         <label>Jurisdiction override <input name="jurisdiction" placeholder="Los Angeles"></label>
         <label>Zone override <input name="zone_code_override" placeholder="R1"></label>
+        <label>As-of date <input name="as_of" placeholder="2026-11-29" pattern="\d{4}-\d{2}-\d{2}"></label>
       </div>
       <div class="grid">
         <label>Intended use
           <select name="intended_use">
-            <option>ADU</option><option>Duplex</option><option>Triplex</option>
+            <option>ADU</option><option>JADU</option><option>Duplex</option><option>Triplex</option>
             <option>Short-term rental</option><option>Addition</option>
             <option>Home office</option><option>Accessory structure</option>
           </select>

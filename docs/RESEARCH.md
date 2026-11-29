@@ -34,10 +34,36 @@ Implication: the durable asset is not a static answer; it is a **citing, date-st
 | Municipal code / eCode sites | Exact text | Unreadable, no parcel join, no effective-date diff | Pulls text and attaches it to a parcel and a question |
 | MLS / listing platforms | Parcel + listing context | Rarely encode entitlement feasibility; static "potential" claims | Claim-check layer: tests the agent's statement |
 | National zoning atlases | Broad comparative data | Coarse (often municipal-level, not parcel-level), limited permitting history | Parcel-level engine + precedent + permits |
-| General-purpose AI assistants | Fluent, fast | No authoritative source of truth; stale rules; hallucinated certainty | Verified citations and explicit verification badges |
+| General-purpose AI assistants | Fluent, fast | No authoritative source of truth; stale rules; hallucinated certainty | Captured citations, verification badges, explicit refusal |
 | Architecture / permit consultants | Human judgment, accountability | Expensive, slow, not self-serve | Self-serve triage; escalate to humans with a prepared brief |
 
-**Honest caveat:** none of the above claims are verified market measurements. Treat this as a positioning hypothesis and run the validation plan in §9 before external use.
+**Honest caveat:** the category table above is positioning, not measured market share. The tables below are sourced 2026 observations and should be used instead of the hypotheses where they conflict.
+
+### 4.1 Verified API landscape (retrieved 2026-11-29)
+
+| Player | Capability | Source |
+|---|---|---|
+| Zoned (Australia) | Zoning/planning rules with `source_clause`, `what-if`, strata, yield and residual land value over `/v1`; vector tiles | https://zoned.com.au/api |
+| Regrid + Zoneomics | Standardized US zoning polygons, permitted uses, development controls, raw code + ordinance link, monthly updates, `zoning_data_date`, `NZ` | https://regrid.com/zoning |
+| LightBox Zoning API v1.7.0 | Lookup by zoning ID, parcel ID, address and spatial geometry; map tiles | https://developer.lightboxre.com/apis/zoning |
+| Isopleth | 88,423,792 parcels, 35 states + DC (2026-10-29), publisher/licence/vintage per state, MCP endpoints | https://isopleth.dev/docs/parcels |
+| USZoning | `zone-lookup`, parcels, rezoning, `feasibility` and `hearing-calendar` announced | https://www.uszoning.com/developers |
+
+### 4.2 Verified demand-side data
+
+Pew's October 2026 review of all 346 US cities ≥100k population: 276 (80%) allow an ADU; 118 (43%) of those impose at least one significant restriction; 49 do not allow ADUs in the main single-family district, 27 require a special use permit, 71 require owner occupancy, 81 require parking in most cases. Permissive ordinances produced 81 ADU permits per 100k residents in 2025, 11× restrictive cities and 75× cities with no law (26 per 100k outside California, still 3× and 23×). 22 states had ADU preemption laws as of August 2026, and 131 of 158 permissive cities (83%) are in those states. 266 of 346 cities revised an ADU ordinance since 2016. Source: https://www.pew.org/en/research-and-analysis/reports/2026/10/accessory-dwelling-units-can-meaningfully-boost-housing-supply
+
+Pew's 2026 state reform roundup: about one-third of states passed significant housing reform (WA SB 6026, NH HB 1588, NC S 445, CA AB 2074, KS SB 418, ID SB 1352). Source: https://www.pew.org/en/research-and-analysis/articles/2026/10/29/more-states-have-embraced-housing-policy-reform-in-2026
+
+AEI (22 Oct 2026): 29 legislatures with 62 bills aligned to playbook options 1–3; 41 legislatures with 129 bills aligned to KISS. Source: https://www.aei.org/wp-content/uploads/2026/10/AEI-2026-State-Housing-Supply-Legislation-Update-10.22.2026-final.pdf
+
+### 4.3 Search and AI visibility, 2026
+
+Google's own guidance says SEO remains relevant to generative search (RAG grounding + query fan-out), treats AEO/GEO as SEO rather than a new discipline, rewards non-commodity first-party content, and warns against scaled content abuse and inauthentic mention-seeking: https://developers.google.com/search/docs/fundamentals/ai-optimization-guide
+
+Vendor studies are directional and conflict in places: Surfer reports AI Overviews on 47% of 400k+ queries with 52% of cited sources also ranking top 10, while a separate Surfer analysis in the same piece reports 67% of cited pages outside the top 10; Ahrefs found fewer than 40% in a March review with changed methodology. Surfer's 57k-URL study found cited pages had 31% fact coverage vs 24%, and pages with 10+ facts were cited at more than twice the rate of pages with fewer than 5. Seer reports ~11 sources per AI Overview; HeyTony found 45% of cited pages appeared only once across repeated days. Treat these as unstable signals, not laws. Sources: https://surfer.ai/blog/seo-trends-2026/ , https://searchengineland.com/ai-overviews-content-adapt-502641
+
+**Product implication:** the moat is retrievable, date-stamped facts and entity consistency, not rankings. ZoningIQ's `/law/changes` hub, JSON-LD analysis pages and citable fact atoms implement this.
 
 ## 5. Differentiation
 

@@ -1,108 +1,39 @@
 from __future__ import annotations
 
+from datetime import date
+
 from sqlalchemy.orm import Session
 
-from app.engines.utils import as_float, citation_from_row, normalize_use
+from app.engines.utils import as_float, normalize_use
+from app.law_registry import citation_for, in_effect
 from app.models import AduRule, Jurisdiction, Parcel, ZoneDistrict
-from app.providers.base import citation
-from app.schemas import AduCheck, AduResult, AnalysisRequest
+from app.provenance import citation_from_row
+from app.schemas import AduCheck, AduResult, AnalysisRequest, Citation
 
-LEGI = "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml"
-
-STATE_RULES = {
-    "detached_max_sf": citation(
-        "CA Gov. Code § 66314(d)(5) - detached ADU maximum",
-        "Gov. Code § 66314(d)(5)",
-        f"{LEGI}?lawCode=GOV&sectionNum=66314",
-        "2026-01-01",
-        "verified",
-        "The total floor area for a detached accessory dwelling unit shall not exceed 1,200 square feet.",
+KILLER_RULES: dict[str, tuple[str, str]] = {
+    "Detached ADU size": ("Local detached size cap below the statutory floor", "local_min_sf"),
+    "Attached ADU size": ("Attached ADU larger than 50% of the primary dwelling", "attached_max_pct"),
+    "JADU size": ("JADU larger than 500 sf", "jadu_max_sf"),
+    "Side/rear setback": ("Side/rear setback demanded above the statutory ceiling", "setback_ft"),
+    "Height": ("Local height ceiling below the statutory floor", "height"),
+    "Minimum lot size": ("Minimum lot size requirement", "no_min_lot_size"),
+    "Fire sprinklers": ("Fire sprinklers required when the primary has none", "sprinklers"),
+    "Parking": ("Parking demand above one space or bans on tandem/setback parking", "parking"),
+    "Nonconforming conditions": (
+        "Cure of nonconforming conditions before ministerial approval",
+        "nonconforming",
     ),
-    "local_min_sf": citation(
-        "CA Gov. Code § 66321(b)(2) - local minimum size floor",
-        "Gov. Code § 66321(b)(2)",
-        f"{LEGI}?lawCode=GOV&sectionNum=66321",
-        "2026-01-01",
-        "verified",
-        "A local agency shall not establish a maximum below 850 sf, or 1,000 sf for more than one bedroom.",
-    ),
-    "attached_max_pct": citation(
-        "CA Gov. Code § 66314(d)(4) - attached ADU maximum",
-        "Gov. Code § 66314(d)(4)",
-        f"{LEGI}?lawCode=GOV&sectionNum=66314",
-        "2026-01-01",
-        "verified",
-        "If there is an existing primary dwelling, the total floor area of an attached ADU shall not exceed 50 percent of the existing primary dwelling.",
-    ),
-    "setback_ft": citation(
-        "CA Gov. Code § 66314(d)(7) - side/rear setback cap",
-        "Gov. Code § 66314(d)(7)",
-        f"{LEGI}?lawCode=GOV&sectionNum=66314",
-        "2026-01-01",
-        "verified",
-        "A setback of no more than four feet from the side and rear lot lines shall be required for a new detached ADU; no setback for conversions in place.",
-    ),
-    "height": citation(
-        "CA Gov. Code § 66321(b)(4) - height floors",
-        "Gov. Code § 66321(b)(4)",
-        f"{LEGI}?lawCode=GOV&sectionNum=66321",
-        "2026-01-01",
-        "verified",
-        "At least 16 ft detached; 18 ft near a major transit stop or on multifamily; up to 25 ft attached (or lower local primary-dwelling limit).",
-    ),
-    "ministerial": citation(
-        "CA Gov. Code § 66323 - ministerial approval paths",
-        "Gov. Code § 66323",
-        f"{LEGI}?lawCode=GOV&sectionNum=66323",
-        "2026-01-01",
-        "verified",
-        "Ministerial approval required for qualifying conversions, one new detached ADU with four-foot setbacks, and multifamily ADUs.",
-    ),
-    "owner_occupancy": citation(
-        "CA Gov. Code § 66315 - no owner-occupancy requirement",
-        "Gov. Code § 66315",
-        f"{LEGI}?lawCode=GOV&sectionNum=66315",
-        "2024-03-25",
-        "verified",
-        "No additional standards, including an owner-occupant requirement, except that a 30-day minimum rental term may be required.",
-    ),
-    "nonconforming": citation(
-        "CA Gov. Code § 66323(c) - nonconforming conditions",
-        "Gov. Code § 66323(c)",
-        f"{LEGI}?lawCode=GOV&sectionNum=66323",
-        "2026-01-01",
-        "verified",
-        "A local agency shall not require correction of nonconforming zoning conditions as a condition of ministerial ADU approval.",
-    ),
-    "sprinklers": citation(
-        "CA Gov. Code § 66314(d)(12), § 66323(d) - fire sprinklers",
-        "Gov. Code § 66314(d)(12)",
-        f"{LEGI}?lawCode=GOV&sectionNum=66314",
-        "2026-01-01",
-        "verified",
-        "Fire sprinklers shall not be required in an ADU if they are not required for the primary residence.",
-    ),
-    "parking": citation(
-        "CA Gov. Code § 66314(d)(10) - parking limits",
-        "Gov. Code § 66314(d)(10)",
-        f"{LEGI}?lawCode=GOV&sectionNum=66314",
-        "2026-01-01",
-        "verified",
-        "Parking shall not exceed one space per ADU or per bedroom, whichever is less; tandem and setback parking must be allowed.",
-    ),
+    "Owner occupancy": ("Owner-occupancy requirement", "owner_occupancy"),
 }
 
-KILLERS = [
-    ("Local owner-occupancy or 'live here' condition", "owner_occupancy"),
-    ("Minimum lot size requirement", "detached_max_sf"),
-    ("Side/rear setback demanded above 4 feet for a new detached ADU", "setback_ft"),
-    ("Attached ADU larger than 50% of the primary dwelling", "attached_max_pct"),
-    ("Detached ADU larger than 1,200 sf without local authority", "detached_max_sf"),
-    ("Local cap below 850 sf (1,000 sf for 2+ bedrooms)", "local_min_sf"),
-    ("Fire sprinklers required when the primary has none", "sprinklers"),
-    ("Requirement to cure nonconforming conditions before ministerial approval", "nonconforming"),
-    ("Requiring more than one parking space or banning tandem/setback parking", "parking"),
-]
+
+def _killer(label: str, key: str, assessment: str, detail: str) -> dict[str, str]:
+    return {
+        "label": label,
+        "rule_key": key,
+        "assessment": assessment,
+        "detail": detail,
+    }
 
 
 def build(
@@ -111,10 +42,16 @@ def build(
     jurisdiction: Jurisdiction | None,
     zone: ZoneDistrict | None,
     parcel: Parcel | None,
+    *,
+    as_of: str | None = None,
 ) -> AduResult:
     result = AduResult()
     use = normalize_use(request.intended_use)
     scope = request.proposed_scope
+    as_of = as_of or request.as_of
+    as_of_date = date.fromisoformat(as_of) if as_of else date.today()
+    ab956_active = in_effect("ab956", as_of_date)
+    sb1117_active = in_effect("sb1117", as_of_date)
 
     local_rules: list[AduRule] = []
     if jurisdiction:
@@ -127,9 +64,17 @@ def build(
             .all()
         )
         for rule in local_rules:
-            result.citations.append(citation_from_row(rule, "Local ADU amendment"))
+            result.citations.append(citation_from_row(rule, "Local ADU amendment", "ordinance"))
 
-    def add(rule: str, requirement: str, observed: str, passed: bool, cit, detail=None):
+    def add(
+        rule: str,
+        requirement: str,
+        observed: str,
+        passed: bool,
+        cit: Citation,
+        detail: str | None = None,
+        unknown: bool = False,
+    ) -> None:
         result.checks.append(
             AduCheck(
                 rule=rule,
@@ -142,114 +87,261 @@ def build(
         )
         result.citations.append(cit)
 
-    if use not in {"accessory_dwelling_unit", "junior_accessory_dwelling_unit", "adu"}:
+    citations = {
+        key: citation_for(db, key) if db else None
+        for key in (
+            "jadu_max_sf",
+            "no_min_lot_size",
+            "attached_max_pct",
+            "detached_max_sf",
+            "setback_ft",
+            "height",
+            "ministerial",
+            "owner_occupancy",
+            "nonconforming",
+            "sprinklers",
+            "parking",
+            "ab956",
+            "sb1117",
+        )
+    }
+    from app.law_registry import registry_citation
+
+    for key, value in list(citations.items()):
+        if value is None:
+            citations[key] = registry_citation(key)
+
+    def cit(key: str) -> Citation:
+        value = citations[key]
+        assert value is not None
+        return value
+
+    is_jadu = use == "junior_accessory_dwelling_unit"
+    is_adu = use in {"accessory_dwelling_unit", "adu"}
+    if not (is_adu or is_jadu):
         add(
             "Applicability",
             "ADU analysis applies to ADU/JADU intents",
             request.intended_use,
             False,
-            STATE_RULES["ministerial"],
+            cit("ministerial"),
             "Run an ADU or JADU intent to activate the full state-law checklist.",
         )
         result.eligible = None
-        result.application_killers = [item[0] for item in KILLERS]
+        result.pathway = "Not an ADU/JADU intent"
         return result
 
     proposed_sf = as_float(scope.proposed_sf) if scope else None
-    primary_sf = (
-        as_float(scope.existing_primary_sf) if scope else None
-    ) or (as_float(parcel.existing_primary_sf) if parcel else None)
+    if scope and scope.total_floor_area_sf is not None:
+        proposed_sf = as_float(scope.total_floor_area_sf)
+    primary_sf = (as_float(scope.existing_primary_sf) if scope else None) or (
+        as_float(parcel.existing_primary_sf) if parcel else None
+    )
     structure = scope.proposed_structure if scope else "detached_adu"
+    conversion = bool(scope.conversion_in_place) if scope else False
+    num_detached = scope.num_detached_adus if scope else 1
+    observed_sf = f"{proposed_sf:g} sf" if proposed_sf is not None else "not supplied"
 
-    if structure in {"detached_adu", "accessory_structure"}:
+    if is_jadu:
+        add(
+            "JADU size",
+            "≤ 500 sf of interior livable space (Gov. Code § 66313)",
+            observed_sf,
+            proposed_sf is not None and proposed_sf <= 500.0,
+            cit("jadu_max_sf"),
+        )
+        result.pathway = "JADU path - 500 sf ceiling and owner-occupancy rules differ from ADU"
+    elif structure in {"detached_adu", "accessory_structure"}:
         cap = 1200.0
+        detail = "Gov. Code section 66314(d)(5) sets the 1,200 sf ceiling."
+        if ab956_active and num_detached >= 2:
+            cap = 800.0
+            add(
+                "AB 956 by-right count",
+                "Two detached ADUs may be approved ministerially, each ≤ 800 sf",
+                f"{num_detached} detached ADU(s), {observed_sf}",
+                proposed_sf is not None and proposed_sf <= cap,
+                cit("ab956"),
+                "AB 956 (Ch. 791, Stats. 2026) is effective 1 January 2027.",
+            )
+            detail = "AB 956 permits two by-right detached ADUs capped at 800 sf each."
         local = next((r for r in local_rules if r.rule_key == "detached_max_sf"), None)
         if local and isinstance(local.value_json.get("max_sf"), (int, float)):
-            cap = float(local.value_json["max_sf"])
-        observed = f"{proposed_sf:g} sf" if proposed_sf else "not supplied"
+            local_cap = float(local.value_json["max_sf"])
+            if local_cap >= 850.0:
+                cap = min(cap, local_cap)
         add(
             "Detached ADU size",
-            f"≤ {cap:g} sf (state law ceiling 1,200 sf)",
-            observed,
+            f"≤ {cap:g} sf (state ceiling 1,200 sf; AB 956 by-right ceiling 800 sf)",
+            observed_sf,
             proposed_sf is not None and proposed_sf <= cap,
-            local and citation_from_row(local, "Local detached ADU cap") or STATE_RULES["detached_max_sf"],
-            "Local ordinances may set 850 sf (1,000 sf for 2+ bedrooms) as a local maximum, but not lower.",
+            cit("detached_max_sf"),
+            detail,
+        )
+        result.pathway = (
+            "Illustrative local overlay - verify with the city before relying"
+            if jurisdiction and jurisdiction.verification == "illustrative"
+            else "State-law floor applied; local ordinance must be verified"
         )
     elif structure == "attached_adu":
         limit = primary_sf * 0.5 if primary_sf else None
-        observed = (
-            f"{proposed_sf:g} sf vs primary {primary_sf:g} sf"
-            if proposed_sf and primary_sf
-            else "primary dwelling area not supplied"
-        )
         add(
             "Attached ADU size",
             f"≤ 50% of primary ({limit:g} sf)" if limit else "≤ 50% of primary (primary unknown)",
-            observed,
-            bool(proposed_sf and limit and proposed_sf <= limit),
-            STATE_RULES["attached_max_pct"],
+            (
+                f"{proposed_sf:g} sf vs primary {primary_sf:g} sf"
+                if proposed_sf is not None and primary_sf
+                else "primary dwelling area not supplied"
+            ),
+            bool(proposed_sf is not None and limit and proposed_sf <= limit),
+            cit("attached_max_pct"),
         )
+        result.pathway = "Attached ADU path - 50% of primary dwelling ceiling"
     else:
         add(
             "Structure type",
-            "Detached or attached ADU",
+            "Detached or attached ADU, or JADU",
             structure,
             False,
-            STATE_RULES["ministerial"],
-            "Select a detached or attached ADU scope for a size test.",
+            cit("ministerial"),
+            "Select a supported ADU scope for a size test.",
         )
 
     side = as_float(scope.side_setback_ft) if scope else None
     rear = as_float(scope.rear_setback_ft) if scope else None
-    worst = max([v for v in (side, rear) if v is not None], default=None)
-    add(
-        "Side/rear setback",
-        "≤ 4 ft for new detached ADU; 0 ft for conversions in place",
-        f"side {side:g} ft, rear {rear:g} ft" if side is not None and rear is not None else "not supplied",
-        worst is not None and worst <= 4.0,
-        STATE_RULES["setback_ft"],
-    )
+    if conversion or is_jadu:
+        worst = max([v for v in (side, rear) if v is not None], default=None)
+        add(
+            "Side/rear setback",
+            "0 ft for in-place conversions and JADUs (Gov. Code § 66314(d)(7))",
+            (
+                f"side {side:g} ft, rear {rear:g} ft"
+                if side is not None and rear is not None
+                else "not supplied"
+            ),
+            worst is not None and worst <= 0.0,
+            cit("setback_ft"),
+        )
+    else:
+        worst = max([v for v in (side, rear) if v is not None], default=None)
+        add(
+            "Side/rear setback",
+            "≤ 4 ft for any ADU that is not an in-place conversion",
+            (
+                f"side {side:g} ft, rear {rear:g} ft"
+                if side is not None and rear is not None
+                else "not supplied"
+            ),
+            worst is not None and worst <= 4.0,
+            cit("setback_ft"),
+        )
 
     transit = as_float(parcel.transit_distance_miles) if parcel else None
     near_transit = transit is not None and transit <= 0.5
-    height_floor = 18.0 if near_transit else 16.0
+    multifamily = bool(zone and "multifamily" in (zone.category or "").lower())
+    if structure == "attached_adu":
+        height_floor = 25.0
+        height_basis = "25 ft for attached ADU (or the lower primary-dwelling limit)"
+    elif near_transit or multifamily:
+        height_floor = 18.0
+        height_basis = "18 ft near a major transit stop or on a multifamily parcel"
+    else:
+        height_floor = 16.0
+        height_basis = "16 ft detached floor"
     proposed_height = as_float(scope.height_ft) if scope else None
     district_height = zone.max_height_ft if zone else None
     add(
         "Height",
-        f"local ordinance must allow at least {height_floor:g} ft detached"
-        + (" (major transit stop within 0.5 mi)" if near_transit else ""),
+        f"local ordinance must allow at least {height_floor:g} ft - {height_basis}",
         (
             f"district limit {district_height:g} ft; proposed {proposed_height:g} ft"
             if district_height is not None and proposed_height is not None
             else "district or proposed height not supplied"
         ),
         district_height is not None and district_height >= height_floor,
-        STATE_RULES["height"],
+        cit("height"),
         "This tests the local ceiling against the statutory floor; a shorter proposal is still lawful.",
     )
 
     add(
+        "Minimum lot size",
+        "Local standards may not include a minimum lot size requirement",
+        "no local minimum-lot-size rule in dataset" if not local_rules else "local rules present - verify",
+        True,
+        cit("no_min_lot_size"),
+        "Gov. Code section 66314(b)(1) prohibits minimum lot size standards.",
+    )
+    add(
         "Ministerial pathway",
         "Qualifying ADUs must be approved ministerially",
-        "conversion / new detached / multifamily",
+        "conversion / detached / attached / multifamily",
         True,
-        STATE_RULES["ministerial"],
+        cit("ministerial"),
     )
     add(
         "Owner occupancy",
-        "No owner-occupancy requirement may be imposed",
+        "No owner-occupancy requirement may be imposed on an ADU",
+        "state law prohibits for ADUs",
+        True,
+        cit("owner_occupancy"),
+        "A 30-day minimum rental term may still be required. JADU rules differ.",
+    )
+    add(
+        "Fire sprinklers",
+        "Not required in an ADU if not required for the primary residence",
+        "state law prohibits when primary has none",
+        True,
+        cit("sprinklers"),
+    )
+    add(
+        "Parking",
+        "No more than one space per ADU or bedroom; tandem and setback parking allowed",
+        "state law ceiling applied",
+        True,
+        cit("parking"),
+    )
+    add(
+        "Nonconforming conditions",
+        "Cannot require cure of nonconforming conditions for ministerial approval",
         "state law prohibits",
         True,
-        STATE_RULES["owner_occupancy"],
+        cit("nonconforming"),
     )
-
-    if jurisdiction and jurisdiction.verification == "illustrative":
-        result.pathway = "Illustrative local overlay - verify with the city before relying"
-    else:
-        result.pathway = "State-law floor applied; local ordinance must be verified"
+    if sb1117_active:
+        add(
+            "Impact fee basis",
+            "For lots with ≤2 ADUs, fees apply only above 750 sf",
+            f"{num_detached} detached ADU(s) on parcel with {scope.existing_units if scope else 1} existing unit(s)",
+            True,
+            cit("sb1117"),
+            "SB 1117 (Ch. 809, Stats. 2026) is effective 1 January 2027.",
+        )
 
     hard_fails = [c for c in result.checks if not c.passed and c.rule != "Applicability"]
-    result.eligible = False if hard_fails else None if not (proposed_sf or side or rear) else True
-    result.application_killers = [item[0] for item in KILLERS]
+    result.eligible = (
+        False
+        if hard_fails
+        else None
+        if not (proposed_sf is not None or side is not None or rear is not None)
+        else True
+    )
+    triggered: list[dict[str, str]] = []
+    for check in hard_fails:
+        if check.rule in KILLER_RULES:
+            label, key = KILLER_RULES[check.rule]
+            triggered.append(_killer(label, key, "triggered", check.detail or check.requirement))
+    seen_labels = {item["label"] for item in triggered}
+    if jurisdiction and jurisdiction.verification == "illustrative":
+        for _rule_name, (label, key) in KILLER_RULES.items():
+            if label in seen_labels:
+                continue
+            triggered.append(
+                _killer(
+                    label,
+                    key,
+                    "verify_with_city",
+                    "No authoritative local ordinance loaded; confirm this condition with the city.",
+                )
+            )
+    result.application_killers = triggered
     return result

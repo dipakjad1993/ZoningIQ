@@ -1,11 +1,7 @@
 from __future__ import annotations
 
-from app.schemas import (
-    AnalysisResult,
-    ScoringComponent,
-    ScoringResult,
-    Verification,
-)
+from app.provenance import verification_quality
+from app.schemas import AnalysisResult, ScoringComponent, ScoringResult
 
 USE_SCORE = {"permitted": 100.0, "conditional": 65.0, "prohibited": 10.0, "unknown": 40.0}
 GEOMETRY_SCORE = {
@@ -14,12 +10,12 @@ GEOMETRY_SCORE = {
     "does_not_fit": 15.0,
     "unknown": 50.0,
 }
-VERIFICATION_SCORE: dict[str, float] = {
-    "verified": 1.0,
-    "live": 1.0,
-    "snapshot": 0.7,
-    "illustrative": 0.5,
-}
+STATUTORY_ROLES = {"statute", "ordinance", "parcel", "geocoding", "permit", "note"}
+SPREAD_BASE = 6.0
+SPREAD_VERIFICATION = 22.0
+SPREAD_UNKNOWN_GEOMETRY = 10.0
+SPREAD_NO_PRECEDENT = 8.0
+SPREAD_PENDING_CHANGE = 6.0
 
 
 def score(result: AnalysisResult) -> ScoringResult:
@@ -46,52 +42,45 @@ def score(result: AnalysisResult) -> ScoringResult:
     )
 
     adu = 90.0 if result.adu.eligible is True else 30.0 if result.adu.eligible is False else 50.0
-    components.append(
-        ScoringComponent(name="Use-specific eligibility", score=adu, weight=0.20)
-    )
+    components.append(ScoringComponent(name="Use-specific eligibility", score=adu, weight=0.20))
 
-    precedent = (
-        (result.precedent.point_estimate or 0.5) * 100
-        if result.precedent.sample_size
-        else 50.0
-    )
+    precedent = (result.precedent.point_estimate or 0.5) * 100 if result.precedent.sample_size else 50.0
     components.append(
         ScoringComponent(
             name="Local precedent",
             score=precedent,
             weight=0.10,
-            note=f"n={result.precedent.sample_size}; {result.precedent.confidence_label}",
+            note=(
+                f"n={result.precedent.sample_size}; {result.precedent.confidence_label}; "
+                "heuristic, not calibrated"
+            ),
         )
     )
 
-    verifications: list[Verification] = [c.verification for c in result.sources]
-    data_quality = (
-        sum(VERIFICATION_SCORE.get(v, 0.5) for v in verifications) / len(verifications)
-        if verifications
-        else 0.5
-    )
+    data_quality, selected = verification_quality(result.sources, STATUTORY_ROLES)
     components.append(
         ScoringComponent(
             name="Source verification",
-            score=data_quality * 100,
+            score=round(data_quality * 100, 1),
             weight=0.10,
-            note=f"{len(verifications)} cited source(s)",
+            note=(
+                f"{len(selected)} authoritative source(s) counted; precedent citations "
+                "excluded to prevent illustrative volume from dominating"
+            ),
         )
     )
 
-    total = sum(c.score * c.weight for c in components)
+    total = sum(component.score * component.weight for component in components)
     spread = (
-        6
-        + (1 - data_quality) * 22
-        + (10 if result.geometry.overall == "unknown" else 0)
-        + (8 if not result.precedent.sample_size else 0)
-        + (6 if result.change_watcher.flagged_count else 0)
+        SPREAD_BASE
+        + (1 - data_quality) * SPREAD_VERIFICATION
+        + (SPREAD_UNKNOWN_GEOMETRY if result.geometry.overall == "unknown" else 0.0)
+        + (SPREAD_NO_PRECEDENT if not result.precedent.sample_size else 0.0)
+        + (SPREAD_PENDING_CHANGE if result.change_watcher.future_effective_count else 0.0)
     )
     band_low = round(max(0.0, total - spread), 1)
     band_high = round(min(100.0, total + spread), 1)
-    label = (
-        "strong" if total >= 80 else "moderate" if total >= 60 else "weak" if total >= 40 else "poor"
-    )
+    label = "strong" if total >= 80 else "moderate" if total >= 60 else "weak" if total >= 40 else "poor"
     return ScoringResult(
         score=round(total, 1),
         band_low=band_low,
@@ -99,9 +88,11 @@ def score(result: AnalysisResult) -> ScoringResult:
         label=label,
         components=components,
         method=(
-            "Weighted composite of use permission (30%), geometry (30%), "
-            "use-specific eligibility (20%), local precedent (10%), and source "
-            "verification (10%). The band widens with unverified sources, missing "
-            "dimensional data, thin precedent samples, and pending code changes."
+            "Heuristic weighted composite: use permission 30%, geometry 30%, "
+            "use-specific eligibility 20%, local precedent 10%, authoritative source "
+            "verification 10%. Precedent citations are excluded from the verification "
+            "component. The band widens with weaker sources, missing dimensional data, "
+            "thin precedent and future-effective code changes. Constants are not "
+            "calibrated against held-out outcomes."
         ),
     )

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from app.providers.base import citation
+from app.provenance import citation_from_row, make_citation
 from app.schemas import Citation
 
 
@@ -16,14 +16,12 @@ def norm(value: str | None) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def citation_from_row(row: Any, label: str) -> Citation:
-    return citation(
-        label=label,
-        section=getattr(row, "code_section", None),
-        source_url=getattr(row, "source_url", None),
-        effective_date=getattr(row, "effective_date", None),
-        verification=getattr(row, "verification", "illustrative"),
-    )
+def slugify(value: str | None) -> str:
+    return norm(value).replace(" ", "-") or "unknown"
+
+
+def citation_from_model(row: Any, label: str, role: str = "note") -> Citation:
+    return citation_from_row(row, label, role)  # type: ignore[arg-type]
 
 
 def as_float(value: Any) -> float | None:
@@ -44,6 +42,7 @@ def normalize_use(value: str | None) -> str:
         "adu": "accessory_dwelling_unit",
         "accessory_dwelling_unit": "accessory_dwelling_unit",
         "jadu": "junior_accessory_dwelling_unit",
+        "junior_accessory_dwelling_unit": "junior_accessory_dwelling_unit",
         "duplex": "duplex",
         "triplex": "triplex",
         "short_term_rental": "short_term_rental",
@@ -53,3 +52,14 @@ def normalize_use(value: str | None) -> str:
         "accessory_structure": "accessory_structure",
     }
     return aliases.get(text, text)
+
+
+def citation_from_any(row: Any, label: str, role: str = "note") -> Citation:
+    return make_citation(
+        label=label,
+        section=getattr(row, "code_section", None),
+        source_url=getattr(row, "source_url", None),
+        effective_date=getattr(row, "effective_date", None),
+        verification=getattr(row, "verification", "illustrative"),
+        role=role,  # type: ignore[arg-type]
+    )

@@ -23,19 +23,29 @@ ZONE = SimpleNamespace(
 
 def request(**scope) -> AnalysisRequest:
     return AnalysisRequest(
-        address="1 Test St", city="Los Angeles", state="CA",
-        intended_use="ADU", proposed_scope=ScopeInput(**scope),
+        address="1 Test St",
+        city="Los Angeles",
+        state="CA",
+        intended_use="ADU",
+        proposed_scope=ScopeInput(**scope),
     )
 
 
 def test_all_fits():
     result = evaluate(
         request(
-            lot_area_sf=10000, lot_width_ft=100, lot_depth_ft=100,
-            proposed_sf=2000, stories=1, height_ft=20,
-            front_setback_ft=20, side_setback_ft=5, rear_setback_ft=15,
+            lot_area_sf=10000,
+            lot_width_ft=100,
+            lot_depth_ft=100,
+            proposed_sf=2000,
+            stories=1,
+            height_ft=20,
+            front_setback_ft=20,
+            side_setback_ft=5,
+            rear_setback_ft=15,
         ),
-        ZONE, None,
+        ZONE,
+        None,
     )
     assert result.overall == "fits"
     assert result.buildable_envelope["buildable_footprint_sf"] == 5850.0
@@ -44,11 +54,18 @@ def test_all_fits():
 def test_far_exceedance_needs_variance():
     result = evaluate(
         request(
-            lot_area_sf=10000, lot_width_ft=100, lot_depth_ft=100,
-            proposed_sf=12000, stories=1, height_ft=20,
-            front_setback_ft=20, side_setback_ft=5, rear_setback_ft=15,
+            lot_area_sf=10000,
+            lot_width_ft=100,
+            lot_depth_ft=100,
+            proposed_sf=12000,
+            stories=1,
+            height_ft=20,
+            front_setback_ft=20,
+            side_setback_ft=5,
+            rear_setback_ft=15,
         ),
-        ZONE, None,
+        ZONE,
+        None,
     )
     assert result.overall == "needs_variance"
     far = next(c for c in result.checks if c.dimension.startswith("Floor-area"))
@@ -58,11 +75,18 @@ def test_far_exceedance_needs_variance():
 def test_setback_below_minimum_needs_variance():
     result = evaluate(
         request(
-            lot_area_sf=10000, lot_width_ft=100, lot_depth_ft=100,
-            proposed_sf=2000, stories=1, height_ft=20,
-            front_setback_ft=10, side_setback_ft=5, rear_setback_ft=15,
+            lot_area_sf=10000,
+            lot_width_ft=100,
+            lot_depth_ft=100,
+            proposed_sf=2000,
+            stories=1,
+            height_ft=20,
+            front_setback_ft=10,
+            side_setback_ft=5,
+            rear_setback_ft=15,
         ),
-        ZONE, None,
+        ZONE,
+        None,
     )
     front = next(c for c in result.checks if c.dimension == "Front setback")
     assert front.verdict == "needs_variance"
@@ -79,11 +103,18 @@ def test_detached_adu_uses_state_four_foot_setback_override():
     result = evaluate(
         request(
             proposed_structure="detached_adu",
-            lot_area_sf=10000, lot_width_ft=100, lot_depth_ft=100,
-            proposed_sf=900, stories=1, height_ft=16,
-            front_setback_ft=20, side_setback_ft=4, rear_setback_ft=4,
+            lot_area_sf=10000,
+            lot_width_ft=100,
+            lot_depth_ft=100,
+            proposed_sf=900,
+            stories=1,
+            height_ft=16,
+            front_setback_ft=20,
+            side_setback_ft=4,
+            rear_setback_ft=4,
         ),
-        ZONE, None,
+        ZONE,
+        None,
     )
     side = next(c for c in result.checks if c.dimension == "Side setback")
     assert side.verdict == "fits"

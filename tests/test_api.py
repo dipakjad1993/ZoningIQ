@@ -48,7 +48,9 @@ def test_analyze_end_to_end():
     assert body["code_resolver"]["zone_code"] == "R1"
     assert 0 <= body["scoring"]["score"] <= 100
     assert body["precedent"]["sample_size"] == 12
-    assert any(c["verification"] == "verified" for c in body["sources"])
+    assert any(c["verification"] == "snapshot" for c in body["sources"])
+    assert any(c["checked_at"] for c in body["sources"])
+    assert body["provenance"]["citation_count"] > 0
     assert body["claim_checks"]
 
     report = client.get(f"/api/report/{body['id']}")
@@ -57,9 +59,10 @@ def test_analyze_end_to_end():
 
 
 def test_unsupported_jurisdiction_returns_gaps_not_guesses():
-    response = client.post("/api/analyze", json={
-        "address": "1 Nowhere Rd", "city": "Nowhereville", "state": "CA", "intended_use": "ADU"
-    })
+    response = client.post(
+        "/api/analyze",
+        json={"address": "1 Nowhere Rd", "city": "Nowhereville", "state": "CA", "intended_use": "ADU"},
+    )
     assert response.status_code == 200
     body = response.json()
     assert body["code_resolver"]["zone_code"] is None

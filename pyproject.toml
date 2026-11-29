@@ -1,0 +1,52 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zoningiq"
+version = "2.0.0"
+description = "Parcel-level zoning and entitlement feasibility with captured provenance"
+requires-python = ">=3.11"
+dynamic = ["dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "hypothesis>=6.100",
+    "pytest-xdist>=3.6",
+    "pre-commit>=3.8",
+    "types-httpx",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 110
+extend-exclude = [".git", ".pytest_cache", "__pycache__"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["B008", "E501"]
+
+[tool.mypy]
+python_version = "3.11"
+plugins = ["pydantic.mypy"]
+ignore_missing_imports = true
+warn_unused_ignores = false
+warn_redundant_casts = false
+check_untyped_defs = true
+disallow_untyped_defs = false
+exclude = ["tests/", "app/data/seed.py"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = [
+    "ignore::PendingDeprecationWarning:starlette.formparsers",
+]

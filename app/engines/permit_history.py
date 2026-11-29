@@ -3,7 +3,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app.models import Parcel
-from app.providers.base import citation
+from app.provenance import make_citation
 from app.schemas import AnalysisRequest, PermitResult
 
 CLOSED = {"closed", "finaled", "final", "completed", "complete", "approved-final"}
@@ -18,7 +18,7 @@ def build(db: Session, parcel: Parcel | None, request: AnalysisRequest) -> Permi
         )
         return result
 
-    records = [p for p in parcel.permits]
+    records = list(parcel.permits)
     for permit in records:
         result.permits.append(
             {
@@ -26,26 +26,26 @@ def build(db: Session, parcel: Parcel | None, request: AnalysisRequest) -> Permi
                 "type": permit.permit_type,
                 "description": permit.description,
                 "status": permit.status,
-                "issued_date": permit.issued_date,
-                "closed_date": permit.closed_date,
+                "issued_date": permit.issued_date.isoformat() if permit.issued_date else None,
+                "closed_date": permit.closed_date.isoformat() if permit.closed_date else None,
                 "valuation": permit.valuation,
                 "source_url": permit.source_url,
                 "verification": permit.verification,
             }
         )
         result.citations.append(
-            citation(
+            make_citation(
                 label=f"Permit {permit.permit_number}",
                 source_url=permit.source_url,
                 effective_date=permit.closed_date or permit.issued_date,
-                verification=permit.verification,
+                verification=permit.verification,  # type: ignore[arg-type]
                 quote=permit.description,
+                role="permit",
+                captured_at=(permit.captured_at.isoformat() if permit.captured_at else None),
             )
         )
     result.total = len(records)
-    result.closed_out = sum(
-        1 for p in records if (p.status or "").lower() in CLOSED
-    )
+    result.closed_out = sum(1 for p in records if (p.status or "").lower() in CLOSED)
     result.open_or_unknown = result.total - result.closed_out
     result.note = (
         f"{result.closed_out} of {result.total} permit record(s) reached a closed/final "

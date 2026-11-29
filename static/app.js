@@ -48,26 +48,34 @@ function esc(value) {
   return String(value ?? '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 function pill(value) { return `<span class="pill ${esc(value)}">${esc(String(value).replaceAll('_',' '))}</span>`; }
+function safeUrl(value) {
+  const raw = String(value ?? '');
+  return /^https?:\/\//i.test(raw) ? raw : null;
+}
 function table(head, rows) {
   if (!rows.length) return '<p class="muted">No data available for this section.</p>';
   return `<table><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
 }
 function citationLine(c) {
-  const link = c.source_url ? ` <a href="${esc(c.source_url)}" target="_blank">source</a>` : '';
-  return `${esc(c.label)}${link}${c.section ? ' · '+esc(c.section) : ''}${c.effective_date ? ' · eff. '+esc(c.effective_date) : ''} <span class="pill ${esc(c.verification)}">${esc(c.verification)}</span>`;
+  const url = safeUrl(c.source_url);
+  const link = url ? ` <a href="${esc(url)}" target="_blank" rel="noopener">source</a>` : '';
+  return `${esc(c.label)}${link}${c.section ? ' · '+esc(c.section) : ''}${c.effective_date ? ' · eff. '+esc(c.effective_date) : ''}${c.checked_at ? ' · checked '+esc(c.checked_at.slice(0,10)) : ''} <span class="pill ${esc(c.verification)}">${esc(c.verification)}</span>`;
 }
 
 function buildPanels(r) {
   const use = table(['Use','Status','Code section','Citation'], r.use_matrix.rows.map(x=>`<tr><td>${esc(x.use)}</td><td>${pill(x.status)}</td><td>${esc(x.code_section)}</td><td class="small">${x.citation?citationLine(x.citation):''}</td></tr>`));
   const geom = table(['Dimension','Limit','Proposed','Result','Margin','Source'], r.geometry.checks.map(x=>`<tr><td>${esc(x.dimension)}</td><td>${esc(x.limit)}</td><td>${esc(x.proposed)}</td><td>${pill(x.verdict)}</td><td>${esc(x.margin)}</td><td class="small">${x.citation?citationLine(x.citation):''}</td></tr>`));
   const adu = table(['Rule','Requirement','Observed','Result','Source'], r.adu.checks.map(x=>`<tr><td>${esc(x.rule)}</td><td>${esc(x.requirement)}</td><td>${esc(x.observed)}</td><td>${pill(String(x.passed))}</td><td class="small">${x.citation?citationLine(x.citation):''}</td></tr>`));
-  const killers = r.adu.application_killers.length ? `<h3>Common application killers</h3><ul>${r.adu.application_killers.map(k=>`<li>${esc(k)}</li>`).join('')}</ul>` : '';
+  const killers = r.adu.application_killers.length ? `<h3>Application conditions</h3>` + table(['Condition','Assessment','Detail'], r.adu.application_killers.map(k=>`<tr><td>${esc(k.label)}</td><td>${pill(k.assessment)}</td><td>${esc(k.detail)}</td></tr>`)) : '';
   const prec = `<div class="callout"><strong>Band:</strong> ${r.precedent.approval_low!==null?Math.round(r.precedent.approval_low*100)+'–'+Math.round(r.precedent.approval_high*100)+'%':'not reported'} &middot; n=${r.precedent.sample_size} &middot; ${esc(r.precedent.confidence_label)}</div><p>${esc(r.precedent.brief)}</p>` + table(['Case','Type','Use','Outcome','Year','Similarity','Verification'], r.precedent.cases.map(c=>`<tr><td>${esc(c.case_number)}</td><td>${esc(c.case_type)}</td><td>${esc(c.requested_use)}</td><td>${esc(c.outcome)}</td><td>${esc(c.decision_year)}</td><td>${c.similarity.toFixed(2)}</td><td><span class="pill ${esc(c.verification)}">${esc(c.verification)}</span></td></tr>`));
   const permits = `<p>${esc(r.permit_history.note)}</p>` + table(['Permit','Type','Status','Issued','Closed','Description'], r.permit_history.permits.map(p=>`<tr><td>${esc(p.permit_number)}</td><td>${esc(p.permit_type)}</td><td>${esc(p.status)}</td><td>${esc(p.issued_date)}</td><td>${esc(p.closed_date)}</td><td>${esc(p.description)}</td></tr>`));
-  const changes = r.change_watcher.changes.length ? table(['Ordinance','Status','Effective','Relevance','Summary'], r.change_watcher.changes.map(c=>`<tr><td>${esc(c.title)}</td><td>${esc(c.status)}</td><td>${esc(c.effective_on||c.changed_on)}</td><td>${esc(c.relevance)}</td><td>${esc(c.summary)}</td></tr>`)) : '<p class="muted">No watch items matched this parcel.</p>';
+  const changes = r.change_watcher.changes.length ? `<p class="muted">${r.change_watcher.future_effective_count} of ${r.change_watcher.flagged_count} change(s) take effect after ${esc(r.as_of)}.</p>` + table(['Ordinance','Bill','Status','Effective','In effect','Relevance','Summary'], r.change_watcher.changes.map(c=>`<tr><td>${esc(c.title)}</td><td>${esc(c.bill_number||'—')}</td><td>${esc(c.status)}</td><td>${esc(c.effective_on||c.changed_on)}</td><td>${c.in_effect_on_as_of?'yes':'no'}</td><td>${esc(c.relevance)}</td><td>${esc(c.summary)}</td></tr>`)) : '<p class="muted">No watch items matched this parcel.</p>';
   const claims = r.claim_checks.length ? table(['Claim','Assessment','Evidence'], r.claim_checks.map(c=>`<tr><td>${esc(c.claim)}</td><td>${esc(c.assessment)}</td><td>${esc(c.evidence)}</td></tr>`)) : '<p class="muted">No agent claims supplied.</p>';
-  const sources = table(['Source','Section','Effective','Verification'], r.sources.map(c=>`<tr><td>${citationLine(c)}</td><td>${esc(c.section)}</td><td>${esc(c.effective_date)}</td><td><span class="pill ${esc(c.verification)}">${esc(c.verification)}</span></td></tr>`));
-  return { use, geometry:geom+`<p class="small">${esc(r.geometry.plain_language)}</p>`, adu:adu+killers, precedent:prec, permits, changes, claims, sources };
+  const sources = `<div class="callout warn">${r.provenance.citation_count} cited atom(s) · ${r.provenance.stale_count} stale · ${r.provenance.illustrative_count} illustrative · oldest checked ${esc(r.provenance.oldest_checked_at||'unknown')}. Not real-time.</div>` + table(['Source','Section','Effective','Checked','Verification'], r.sources.map(c=>`<tr><td>${citationLine(c)}</td><td>${esc(c.section)}</td><td>${esc(c.effective_date)}</td><td class="small">${esc(c.checked_at)}</td><td><span class="pill ${esc(c.verification)}">${esc(c.verification)}</span></td></tr>`));
+  const overlays = r.overlays.overlays.length ? table(['Overlay','Status','Note'], r.overlays.overlays.map(o=>`<tr><td>${esc(o.overlay)}</td><td>${esc(o.status)}</td><td>${esc(o.note)}</td></tr>`)) : '<p class="muted">No overlays flagged.</p>';
+  const fees = `<p>${esc(r.fees.note)}</p><p class="small">${esc(r.fees.method)}</p>`;
+  const combos = `<p>${esc(r.adu_combinations.note)}</p>` + table(['Configuration','Units','Available'], r.adu_combinations.configurations.map(c=>`<tr><td>${esc(c.name)}</td><td>${c.units}</td><td>${c.available?'yes':'not yet in effect'}</td></tr>`));
+  return { use, geometry:geom+`<p class="small">${esc(r.geometry.plain_language)}</p>`+overlays, adu:adu+killers+fees+combos, precedent:prec, permits, changes, claims, sources };
 }
 
 function render(r) {

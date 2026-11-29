@@ -2,9 +2,9 @@
 
 **Parcel-level zoning and entitlement feasibility — address in, cited answer out.**
 
-![Python](https://img.shields.io/badge/Python-3.13-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688) ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-orange) ![Tests](https://img.shields.io/badge/tests-16%20passed-brightgreen) ![License](https://img.shields.io/badge/license-MIT-green) ![Data policy](https://img.shields.io/badge/data-provenance--first-yellow)
+![Python](https://img.shields.io/badge/Python-3.13-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688) ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-orange) ![Tests](https://img.shields.io/badge/tests-62%20passed-brightgreen) ![Lint](https://img.shields.io/badge/ruff-mypy-green) ![License](https://img.shields.io/badge/license-MIT-green) ![Data policy](https://img.shields.io/badge/data-captured--snapshots-yellow) ![Real-time](https://img.shields.io/badge/real--time-NO-red)
 
-> The highest-value fact about a parcel is not its price. It is what you are **legally allowed to do with it**. ZoningIQ turns that fact into a fast, cited, date-stamped answer that an agent, buyer, or small builder can actually use.
+> The highest-value fact about a parcel is not its price. It is what you are **legally allowed to do with it**. ZoningIQ turns that fact into a fast, cited, date-stamped answer that an agent, buyer, or small builder can actually use. Every fact carries a `captured_at` timestamp, an effective date and a verification class. ZoningIQ does **not** claim real-time coverage or 100% accuracy. When it does not know, it says so.
 
 ---
 
@@ -76,11 +76,12 @@ Meanwhile, buyers increasingly ask general-purpose AI first. Those systems are f
 
 ## 3. Why 2026
 
-- California recodified its ADU law into Government Code Chapter 13 (§§ 66310–66342), added by Stats. 2024, Ch. 7, with significant amendments effective **2026-01-01** (AB 1170, SB 543).
-- Missing-middle reforms, parking-minimum repeals, and accessory-structure rules are changing city by city.
+- California's ADU law sits in Government Code Chapter 13 (§§ 66310–66342). Article 2 (§§ 66314–66331) was added by Stats. 2024, Ch. 7; § 66314 was amended by Stats. 2025, Ch. 67, § 109 (AB 1170), effective **2026-01-01**, with further 2026 amendments from SB 543.
+- **AB 956 (Ch. 791, Stats. 2026)** and **SB 1117 (Ch. 809, Stats. 2026)** were signed 2026-09-29 and take effect **2027-01-01** under Gov. Code § 9600. AB 956 raises the by-right detached ADU count on a single-family lot from one to two (each cappable at 800 sf, § 66323(a)(2)). SB 1117 limits impact fees on lots with up to two ADUs to the area above 750 sf (§ 66311.5(c)).
+- About one-third of US states passed significant housing reform in 2026; 22 states now have ADU preemption laws (Pew, Oct 2026). Missing-middle reforms and parking-minimum repeals keep moving city by city.
 - The rate of legal change now exceeds the refresh cycle of MLS data and of general-purpose AI training data.
 
-This creates a structural advantage for a tool that re-fetches and re-cites current law rather than embedding answers in a static model.
+This creates a structural advantage for a tool that re-fetches, hashes, diffs and re-cites current law rather than embedding answers in a static model. ZoningIQ ships a law-freshness job that downgrades a citation from `snapshot` to `stale_pending_review` when the official source text changes.
 
 ---
 
@@ -145,20 +146,23 @@ This tool is **architected** for production data, but it does **not** claim 100%
 | Layer | Status in this build | Basis |
 |---|---|---|
 | Geocoding | **Live and real** — no API key | US Census Bureau geocoder, verified live during build |
-| California ADU state law | **Verified** — exact sections, quotes, effective dates | California Legislative Information (leginfo), HCD fact sheets |
+| California ADU state law | **Captured snapshot** — exact sections, exact quotes, `captured_at`, `checked_at`, source hash | California Legislative Information (leginfo), HCD fact sheets |
+| Enacted 2026 bills (AB 956, SB 1117) | **Captured snapshot**, effective 2027-01-01 | Chaptered bill text on leginfo |
 | City zoning dimensions / use tables | **Illustrative demonstration data** | Seeded fixtures, labeled `illustrative` |
-| Precedent cases / permits / ordinance watch | **Illustrative demonstration data** | Seeded fixtures, labeled `illustrative` |
+| Precedent cases / permits | **Illustrative demonstration data** | Seeded fixtures, labeled `illustrative` |
 
 Every claim in every output carries one of these verification values:
 
 | Value | Meaning |
 |---|---|
 | `live` | Retrieved from a live authoritative service at request time |
-| `verified` | Checked against the cited official source at build time |
-| `snapshot` | Captured from an authoritative feed at a recorded date |
+| `verified` | Checked against the cited official source and still fresh |
+| `snapshot` | Captured from an authoritative source at a recorded `captured_at` and `checked_at` |
+| `stale_pending_review` | Source hash changed; human re-verification required before it can be trusted |
 | `illustrative` | Demonstration data — must never be relied on for a real decision |
+| `superseded` | Replaced by a higher-verification or newer citation during deduplication |
 
-The UI renders these as colored badges. The engine **never** infers zoning from coordinates; if no jurisdiction or provider matches, it returns an explicit data gap and suppresses the answer it cannot support. See [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) for the full verification register.
+Each citation also carries `citation_id`, `quote_exact`, `role`, `source_sha256`, `captured_at`, `checked_at` and `effective_date_precision`. The UI renders verification as colored badges. The engine **never** infers zoning from coordinates; parcel joins use point-in-polygon with a reported confidence, and an unmatched address returns an explicit data gap. See [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) for the verification register and re-verification procedure.
 
 ---
 
@@ -166,33 +170,42 @@ The UI renders these as colored badges. The engine **never** infers zoning from 
 
 ```mermaid
 flowchart TD
-    A[Address / APN + scope + claims] --> B[Code Resolver]
-    G[US Census Geocoder - live] --> B
+    A[Address / APN + scope + claims + as_of] --> B[Code Resolver]
+    G[US Census Geocoder - cached, live] --> B
+    P[Parcel point-in-polygon join] --> B
     B --> C[Use Matrix]
-    B --> D[Geometry Engine]
-    B --> E[ADU Eligibility]
+    B --> D[Geometry Engine v2]
+    B --> E[ADU Eligibility incl JADU, conversion, AB 956]
     B --> F[Precedent Search]
     B --> H[Permit History]
     B --> I[Change Watcher]
-    C --> J[Scoring + Confidence]
+    B --> O[Overlay Screening]
+    B --> FE[Fee Engine incl SB 1117]
+    B --> AC[ADU Combination Engine]
+    C --> J[Role-weighted Scoring]
     D --> J
     E --> J
     F --> J
     H --> J
     I --> J
-    J --> K[Report: one-page sheet, variance brief, claim checks]
-    J --> L[(SQLite: analyses + provenance)]
+    O --> J
+    FE --> J
+    AC --> J
+    LR[Law Registry + freshness job] --> E
+    LR --> I
+    J --> K[Report: print sheet, indexable web page, JSON-LD, claim checks]
+    J --> L[(SQLite: analyses, provenance, audit, facts)]
 ```
 
 ### Request lifecycle
 
-1. `POST /api/analyze` validates the request with Pydantic v2.
-2. `CodeResolver` geocodes live, resolves jurisdiction and district, and attaches citations.
-3. Six independent engines run against the resolved context.
-4. Citations are deduplicated into a single source register.
-5. `Scoring` computes the composite and widens the band for weak inputs.
-6. `Report` renders the variance brief and grades agent claims.
-7. The complete result is persisted as JSON in the `analyses` table and returned.
+1. `POST /api/analyze` validates the request with Pydantic v2 (bounded claims, `as_of` date, area consistency). Auth and rate limiting are applied when enabled.
+2. `CodeResolver` uses a cached live Census lookup, resolves jurisdiction by normalized entity, joins the parcel by APN/address or point-in-polygon with a reported confidence, and attaches captured citations.
+3. Ten independent engines run against the resolved context and `as_of` date.
+4. Citations are deduplicated by keeping the highest verification and newest `checked_at`.
+5. `Scoring` computes a role-weighted composite and widens a **heuristic** band for weak inputs; precedent citations are excluded from source-quality scoring.
+6. `Report` renders the variance brief, grades agent claims, and emits an indexable page with `Dataset` and `FAQPage` JSON-LD.
+7. The result, fact atoms and an audit record are persisted; an idempotency key can replay the same result.
 
 **Failure philosophy:** network failures, missing parcels, unknown jurisdictions, and absent limits degrade to `unknown` plus an explanatory gap — never to an invented value.
 
@@ -209,27 +222,40 @@ ZoningIQ/
 │  ├─ db.py                   engine, sessions, schema init
 │  ├─ schemas.py              Pydantic request/response contract
 │  ├─ providers/
-│  │  ├─ base.py              provider protocols + citation factory
-│  │  └─ geocoding.py         live US Census geocoder
+│  │  ├─ base.py              geocoding protocol + citation factory
+│  │  └─ geocoding.py         cached live US Census geocoder with backoff
 │  ├─ engines/
-│  │  ├─ utils.py             normalization and citation helpers
-│  │  ├─ code_resolver.py     jurisdiction + zone + ordinance
+│  │  ├─ utils.py             normalization, slug and use aliases
+│  │  ├─ code_resolver.py     jurisdiction + zone + parcel join
 │  │  ├─ use_matrix.py        permitted / conditional / prohibited
-│  │  ├─ geometry.py          setbacks, FAR, coverage, height
-│  │  ├─ adu.py               state-law overrides + killers
-│  │  ├─ precedent.py         Wilson score approval band
+│  │  ├─ geometry.py          v2 setbacks, FAR, coverage, height, verdicts
+│  │  ├─ adu.py               exact-quote state law, JADU, conversions, AB 956
+│  │  ├─ precedent.py         Wilson band with honest method disclosure
 │  │  ├─ permit_history.py    close-out analysis
-│  │  ├─ change_watcher.py    ordinance relevance
-│  │  ├─ scoring.py           weighted composite + confidence band
-│  │  └─ report.py            one-page sheet + variance brief + claim checks
-│  ├─ services/analysis.py    orchestration and persistence
-│  └─ data/seed.py            verified state rules + illustrative fixtures
+│  │  ├─ change_watcher.py    ordinance relevance + as_of gating
+│  │  ├─ overlays.py          historic / coastal / flood / fire / airport
+│  │  ├─ fees.py              impact-fee exemptions and SB 1117 basis
+│  │  ├─ adu_combos.py        section 66323 three-unit configurations
+│  │  ├─ calibration.py       held-out coverage report
+│  │  ├─ scoring.py           role-weighted composite + heuristic band
+│  │  └─ report.py            print sheet, web page, law hub, claim checks
+│  ├─ jobs/law_watch.py       hash-and-diff law freshness + webhook alerts
+│  ├─ geo.py                  point-in-polygon and haversine joins
+│  ├─ provenance.py           hashing, safe URLs, dedup, role weighting
+│  ├─ law_registry.py         canonical statutes, exact quotes, effective dates
+│  ├─ security.py             API keys, rate limits, CSP, request IDs
+│  ├─ seo.py                  canonical URLs, JSON-LD, entity records
+│  ├─ services/analysis.py    orchestration, audit, fact atoms, persistence
+│  └─ data/seed.py            captured law rules + illustrative fixtures
 ├─ static/                    index.html, app.js, styles.css
-├─ templates/report.html      printable one-page sheet
-├─ tests/                     16 engine + API tests
+├─ templates/                 report.html, analysis.html, law_changes.html
+├─ tests/                     62 tests incl property-based and data gates
 ├─ docs/
 │  ├─ DATA_SOURCES.md         verification register and integration plan
 │  └─ RESEARCH.md             market and competitive research
+├─ pyproject.toml             ruff, mypy, pytest configuration
+├─ .pre-commit-config.yaml
+├─ .github/workflows/ci.yml
 ├─ requirements.txt
 ├─ run.bat
 ├─ .env.example
@@ -270,22 +296,30 @@ Details:
 
 - If lot dimensions are absent, they are estimated as a rectangle with `depth = 1.25 × width`, and the output explicitly flags `dimensions_assumed`.
 - If height is absent but stories are given, 10 ft per story is assumed and disclosed.
+- `total_floor_area_sf` and `footprint_sf` are explicit inputs; `proposed_sf` is interpreted as total floor area for backward compatibility, and contradictory total/footprint/story combinations are rejected.
+- Scope values take precedence over parcel values only when they are not `None`; a supplied zero is never silently replaced.
 - Buildable envelope = `(width − 2 × side) × (depth − front − rear)`, using the **greater** of proposed and legally required setbacks.
-- For a **new detached ADU**, side and rear setbacks are capped at the verified state-law maximum of **4 ft** (Gov. Code § 66314(d)(7)) instead of the district standard.
+- For **any ADU that is not an in-place conversion**, side and rear setbacks are capped at the statutory **4 ft** (Gov. Code § 66314(d)(7)); conversions and JADUs use **0 ft**. The exact chaptered quote is stored in `quote_exact`.
+- A prohibited intended use now produces a real `does_not_fit` overall verdict.
 - Missing inputs or missing code limits produce `unknown`, never a fabricated pass.
 
 Overall verdict is `does_not_fit` if any test fails, else `needs_variance` if any test needs relief, else `fits`.
 
 ### 9.4 ADU Eligibility
 
-Applies verified California state law as floors and ceilings:
+Applies captured California state law as floors and ceilings. Every rule is rendered from `app/law_registry.py` with an exact quote, a `captured_at`/`checked_at` pair and a source hash. `"verified"` is never claimed without a freshness check:
 
 | Rule | Statute | Effect |
 |---|---|---|
 | Detached size ceiling | § 66314(d)(5) | ≤ 1,200 sf |
 | Local size floor | § 66321(b)(2) | local cap cannot be below 850 sf, or 1,000 sf for 2+ bedrooms |
 | Attached size | § 66314(d)(4) | ≤ 50% of primary dwelling |
-| Side/rear setback | § 66314(d)(7) | ≤ 4 ft new construction; 0 ft for in-place conversions |
+| Side/rear setback | § 66314(d)(7) | ≤ 4 ft for any non-converted ADU; 0 ft for in-place conversions and JADUs |
+| JADU size | § 66313 | ≤ 500 sf interior livable space |
+| No minimum lot size | § 66314(b)(1) | local standards may not impose a minimum lot size |
+| Impact fee exemption | § 66311.5(c) | no impact fee for an ADU ≤ 750 sf |
+| Two detached ADUs by right | § 66323(a)(2), AB 956 | effective 2027-01-01; two detached ADUs, each cappable at 800 sf |
+| Marginal impact fees | § 66311.5(c), SB 1117 | effective 2027-01-01; fees above 750 sf only for lots with ≤ 2 ADUs |
 | Height floor | § 66321(b)(4) | local must allow ≥ 16 ft detached, 18 ft near major transit / multifamily, 25 ft attached (or lower primary limit) |
 | Ministerial approval | § 66323 | qualifying ADUs must be approved ministerially |
 | Owner occupancy | § 66315 | no owner-occupancy requirement may be imposed |
@@ -293,7 +327,7 @@ Applies verified California state law as floors and ceilings:
 | Parking | § 66314(d)(10) | ≤ 1 space per ADU or bedroom; tandem and setback parking allowed |
 | Nonconforming conditions | § 66323(c) | cannot be required to cure as a condition of ministerial approval |
 
-The output also lists **application killers**: the local conditions that most often derail otherwise lawful ADUs (owner-occupancy rules, minimum lot size, >4 ft setbacks, over-size attached units, sprinkler triggers, parking demands, and nonconforming-condition cures).
+The output lists only **application conditions that actually matter for this request**: each is marked `triggered` when a check failed, or `verify_with_city` when no authoritative local ordinance is loaded. The old static nine-item list is gone.
 
 ### 9.5 Precedent Search
 
@@ -311,6 +345,8 @@ band   = [max(0, center − half), min(1, center + half)]
 
 - Confidence labels: `n ≥ 20` moderate, `n ≥ 8` low-to-moderate, `n ≥ 3` low, otherwise insufficient data.
 - **Zero comparable cases means no band is reported.** Fabricating a probability would be misleading.
+- Similarity ranks and truncates the pool; it does **not** weight the Wilson count. The `method` string is generated from the code path and says so explicitly. Outcomes are classified as `approved` (including "approved with conditions"), `denied`, `withdrawn`, `pending`, or `other`, and the class counts are returned.
+- Recency decay uses `as_of` (request-supplied or current year), never a hardcoded year.
 
 ### 9.6 Permit History
 
@@ -330,9 +366,9 @@ score = 0.30 · use_permission
       + 0.10 · source_verification
 ```
 
-Mappings: permitted 100, conditional 65, prohibited 10; fits 100, needs variance 55, does not fit 15; verification verified/live 1.0, snapshot 0.7, illustrative 0.5.
+Mappings: permitted 100, conditional 65, prohibited 10, unknown 40; fits 100, needs variance 55, does not fit 15, unknown 50; verification live/verified 1.0, snapshot 0.75, stale_pending_review 0.4, illustrative 0.25, superseded 0.0. Source quality is **role-weighted** (statute > ordinance > geocoding > parcel > permit > precedent > note), and precedent citations are excluded from the verification component so illustrative case volume cannot dilute statutory authority.
 
-The band widens by a base of 6 points, plus up to 22 points for weak sources, plus 10 for unknown geometry, plus 8 for no precedent, plus 6 when code changes are pending. Labels: strong ≥ 80, moderate ≥ 60, weak ≥ 40, else poor.
+The band widens by a base of 6 points, plus up to 22 points for weak sources, plus 10 for unknown geometry, plus 8 for no precedent, plus 6 for future-effective code changes. Labels: strong ≥ 80, moderate ≥ 60, weak ≥ 40, else poor. The band is explicitly labeled a **heuristic confidence band, not a calibrated probability**; `/api/calibration` reports held-out coverage when observations exist.
 
 ### 9.9 Reporting and claim checks
 
@@ -373,11 +409,26 @@ erDiagram
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/` | Web UI |
-| `GET` | `/api/health` | Health, version, database, geocoding flag |
-| `GET` | `/api/jurisdictions` | Supported jurisdictions and districts |
-| `POST` | `/api/analyze` | Run a full analysis and persist it |
-| `GET` | `/api/analysis/{id}` | Retrieve a saved analysis |
+| `GET` | `/api/health` | Health, version, law-freshness summary (`real_time: false`) |
+| `GET` | `/api/health/law-freshness` | Every statute's `captured_at`, `checked_at`, hash and verification |
+| `POST` | `/api/jobs/law-refresh` | Hash-and-diff official sources; downgrade stale rules |
+| `GET` | `/api/law/changelog` | Unresolved source changes |
+| `GET` | `/law/changes` | Indexable law-change content hub with JSON-LD |
+| `GET` | `/api/jurisdictions` | Supported jurisdictions, entity slugs and districts |
+| `POST` | `/api/analyze` | Run an analysis (supports `X-API-Key`, `Idempotency-Key`) |
+| `POST` | `/api/analyze/batch` | Queue up to 100 analyses as a background job |
+| `GET` | `/api/analyze/batch/{id}` | Poll batch job status |
+| `GET` | `/api/analysis/{id}` | Retrieve a saved analysis by id |
+| `GET` | `/api/timeline/{id}` | Effective-date timeline: ordinances and permits |
 | `GET` | `/api/report/{id}` | Printable one-page HTML sheet |
+| `GET` | `/analysis/{slug}-{id}` | Indexable web report with canonical and JSON-LD |
+| `GET` | `/api/facts/{fact_id}` | Machine-readable citable fact atom |
+| `GET` | `/api/calibration` | Held-out band coverage, or explicit "uncalibrated" |
+| `GET` | `/api/audit`, `/api/audit/export` | Audit trail and JSON export |
+| `POST` | `/api/keys` | Issue an API key (returned once) |
+| `GET`/`POST` | `/api/verification-queue` | Human verification queue and review |
+| `POST` | `/api/watchlists` | Watchlist with https-only webhook target |
+| `GET`/`POST` | `/mcp/tools`, `/mcp/call/{tool}` | MCP-style tool listing and invocation |
 | `GET` | `/static/{path}` | UI assets |
 | `GET` | `/docs` | Interactive OpenAPI documentation |
 
@@ -419,7 +470,8 @@ erDiagram
   "geometry": {"overall": "fits", "checks": [], "buildable_envelope": {}},
   "adu": {"eligible": true, "application_killers": []},
   "precedent": {"approval_low": 0.513, "approval_high": 0.895, "sample_size": 12},
-  "sources": [{"label": "...", "section": "...", "effective_date": "...", "verification": "verified"}],
+  "as_of": "2026-11-29",
+  "sources": [{"citation_id": "cit_...", "label": "...", "section": "...", "effective_date": "...", "checked_at": "...", "verification": "snapshot", "role": "statute"}],
   "variance_risk_brief": "...",
   "disclaimers": ["..."]
 }
@@ -462,17 +514,24 @@ Copy `.env.example` to `.env` to override. Secrets are never logged or committed
 ## 14. Testing and verification
 
 ```powershell
-python -m pytest -q
+python -m pip install -r requirements.txt
+python -m pytest
+python -m ruff check .
+python -m ruff format --check .
+python -m mypy app
 ```
 
-Coverage includes:
+**62 tests pass.** Coverage includes:
 
-- Geometry: all-fits, FAR exceedance, setback below minimum, missing inputs, state ADU setback override.
-- ADU: state cap pass/fail, attached 50% rule, non-ADU intent handling.
-- Precedent math: Wilson interval bracketing, zero sample, widening for small samples.
-- API: health, seeded jurisdictions, full end-to-end analysis, report rendering, unsupported jurisdiction refusal.
+- Geometry: all-fits, FAR exceedance, setback below minimum, missing inputs, state ADU setback override, explicit area fields, `does_not_fit`, zero-value precedence.
+- ADU: detached/JADU/attached caps, 0-ft conversions, 16/18/25-ft height branches, correct § 66314(b)(1) citation, AB 956 gating by `as_of`, scoped application conditions.
+- Precedent: Wilson bracketing, zero sample, widening, outcome classes, truthful method disclosure.
+- Provenance: hashing, safe URLs, dedup keeping highest verification and newest `checked_at`, role-weighted quality, exact statutory quotes.
+- Law freshness: snapshot seeding, hash-diff downgrade to `stale_pending_review`, unresolved change log.
+- Property-based invariants (Hypothesis) for Wilson bounds and buildable-envelope geometry.
+- API: health, law-freshness, changelog, idempotency, batch jobs, audit, keys, watchlists, MCP tools, as-of gating, JSON-LD pages, fact atoms, timeline, unsupported jurisdiction refusal.
 
-End-to-end smoke testing also confirmed live geocoding, score 90.9 with band 69.9–100.0, `geometry=fits`, `adu.eligible=true`, 12 precedent cases, 28 deduplicated citations, and a 12 KB printable report.
+CI (`.github/workflows/ci.yml`) runs lint, format check, typecheck, tests with xdist, and a dedicated law-freshness data gate. Pre-commit hooks mirror these checks.
 
 ---
 
@@ -492,10 +551,12 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
 
 Notes:
 
-- Lifespan hook creates tables and seeds only when empty.
-- SQLite is sufficient for a single-node demo; production should use PostgreSQL via `ZONINGIQ_DATABASE_URL`.
-- The geocoder is the only outbound dependency and fails gracefully.
+- Lifespan hook creates tables and seeds only when empty. A `schema_meta` version gate archives an incompatible SQLite file as `.db.bak` instead of crashing on startup.
+- `db.py` now branches on the backend: SQLite-only `connect_args` and path creation are applied only to SQLite; PostgreSQL URLs use `pool_pre_ping`/`pool_recycle` and no SQLite kwargs. Production should use PostgreSQL via `ZONINGIQ_DATABASE_URL`.
+- Set `ZONINGIQ_REQUIRE_API_KEY=true` and issue keys via `POST /api/keys` before exposing the write endpoints. Rate limits, request-size caps, CORS and security headers are enabled by default.
+- The Census geocoder is cached with a TTL and retry/backoff, and fails gracefully.
 - Set `ZONINGIQ_SEED_ON_STARTUP=false` in production once real jurisdiction data is loaded.
+- Run `POST /api/jobs/law-refresh` on a scheduler to keep `checked_at` current.
 
 ---
 
@@ -509,10 +570,24 @@ Notes:
 | Municipal code / eCode sites | Exact adopted text | Unreadable, no parcel join, no effective-date diff | Attaches text to a parcel and a specific question |
 | MLS / listing platforms | Parcel and listing context | Rarely encode entitlement feasibility; static "potential" claims | Claim-check layer that tests the agent's statement |
 | National zoning atlases | Broad comparative coverage | Usually coarse and municipal-level; limited permit history | Parcel-level engine plus precedent and permits |
-| General-purpose AI assistants | Fluent and fast | No authoritative source of truth; stale rules; false certainty | Verified citations, verification badges, explicit refusal |
+| General-purpose AI assistants | Fluent and fast | No authoritative source of truth; stale rules; false certainty | Captured citations, verification badges, explicit refusal |
 | Architecture / permit consultants | Human judgment and accountability | Expensive, slow, not self-serve | Self-serve triage that prepares the human escalation |
 
-These are positioning hypotheses, not measured market share. Validate with the plan in [`docs/RESEARCH.md`](docs/RESEARCH.md).
+### Verified 2026 API landscape (not hypotheses)
+
+| Player | What they actually ship | Implication |
+|---|---|---|
+| [Zoned (AU)](https://zoned.com.au/api) | `/v1/zoning/at`, `/planning/rules` with `source_clause`, `/planning/what-if`, `/strata/at`, `/feasibility/yield`, `/feasibility/rlv`, vector tiles | Closest product benchmark. Financial feasibility as an API is table stakes by 2027. |
+| [Regrid + Zoneomics](https://regrid.com/zoning) | Standardized zoning polygons, permitted uses, height/FAR/setbacks/coverage, raw code and ordinance link, monthly updates, `zoning_data_date`, `NZ` for confirmed no-zoning | Owns standardized US zoning; a real adapter will likely license or mirror this shape. |
+| [LightBox Zoning API](https://developer.lightboxre.com/apis/zoning) | Query by zoning ID, parcel ID, address **or spatial geometry**, map tiles | Spatial query is the correct primitive; string matching is not. |
+| [Isopleth](https://isopleth.dev/docs/parcels) | 88,423,792 parcels across 35 states + DC (2026-10-29); publisher, licence, vintage and fill rates per state; MCP endpoints | Their provenance UX — naming publisher and vintage in every response — is the same thesis at national scale. |
+| [USZoning](https://www.uszoning.com/developers) | `zone-lookup`, `parcels/{pin}`, `rezoning`, `feasibility` and `hearing-calendar` (announced) | Directly adjacent; watch the feasibility launch. |
+
+### Verified 2026 demand data
+
+[Pew (Oct 2026)](https://www.pew.org/en/research-and-analysis/reports/2026/10/accessory-dwelling-units-can-meaningfully-boost-housing-supply), all 346 US cities ≥100k population: 276 (80%) allow an ADU; 118 (43%) of those still impose a significant restriction; 49 bar ADUs in the main single-family district, 27 require a special use permit, 71 require owner occupancy, 81 require parking. Permissive cities issued 81 ADU permits per 100k residents in 2025 — 11× restrictive cities and 75× cities with no law. 22 states had ADU preemption laws as of Aug 2026. 266 of 346 cities revised an ADU ordinance since 2016.
+
+The highest-value product question is therefore not "is an ADU allowed?" but **"which restrictions does this city still impose, and when do they change?"** ZoningIQ's condition engine is aimed at that question, but it needs real per-jurisdiction ordinance data to be authoritative. The original positioning hypotheses remain in [`docs/RESEARCH.md`](docs/RESEARCH.md).
 
 ### Differentiation
 
@@ -546,22 +621,27 @@ Monetization hypotheses: free single-address triage, Pro subscriptions for unlim
 
 ## 18. Security, privacy, and legal posture
 
-- No secrets, API keys, or credentials are required or stored.
-- Addresses are submitted to the US Census geocoder only when geocoding is enabled; disable with `ZONINGIQ_GEOCODE_ENABLED=false` for fully local operation.
-- `agent_claims` is stored only in the analysis record and is treated as untrusted text; all UI output is escaped by Jinja2 and by the frontend.
-- `.env` and `*.db` are gitignored.
-- The tool is a **research aid, not legal advice**. Every report carries explicit disclaimers and requires human confirmation with the local planning department.
+- API keys are optional in development (`ZONINGIQ_REQUIRE_API_KEY=false`). In production, enable them and issue via `POST /api/keys`; only a SHA-256 hash is stored and the raw key is returned once.
+- Per-key sliding-window rate limits, request-size caps, CORS policy, request IDs, structured audit records, and `Content-Security-Policy`/`X-Content-Type-Options`/`Referrer-Policy` headers are enabled.
+- Both `http://` and `javascript:` URL schemes are rejected at citation ingestion (Pydantic validator) and at render time in the frontend; webhooks must be `https://`.
+- Addresses are submitted to the US Census geocoder only when geocoding is enabled; disable with `ZONINGIQ_GEOCODE_ENABLED=false` for fully local operation. Geocode results are cached; `cache_hit` is disclosed.
+- `agent_claims` is bounded to 8,000 characters, stored in the analysis record, and treated as untrusted text; all UI output is escaped by Jinja2 and by the frontend.
+- `.env` and `*.db` are gitignored. Audit export is authenticated.
+- The tool is a **research aid, not legal advice**. Every report carries explicit disclaimers and requires human confirmation with the local planning department. It does not claim real-time or 100% accuracy.
 
 ---
 
 ## 19. Known limitations
 
-- No universal national zoning API exists. Coverage is limited to loaded jurisdictions.
-- The Census geocoder can snap to the wrong site; coordinates are informational.
-- Assessor and local definitions of "floor area" vary; FAR tests use the proposed building area.
-- Variance probability is a statistical summary of past decisions, not a prediction. Small samples produce wide bands.
-- Only California state ADU law is encoded; other states require additional statutory adapters.
-- Local dimensional and use data in this repository is illustrative until real adapters are added.
+- No universal national zoning API exists. **Zero jurisdictions are production-supported**; all three seeded cities contain illustrative data only.
+- There are no real jurisdiction adapters yet — only protocols and a `snapshot` data model. The parcel geometry join is demonstrated on synthetic polygons.
+- The Census geocoder can snap to the wrong site; coordinates are informational and parcel match confidence is reported.
+- Assessor and local definitions of "floor area" vary; FAR tests use total floor area from explicit fields or `proposed_sf`.
+- The precedent band is a heuristic Wilson summary of self-selected cases, not a calibrated prediction. `/api/calibration` says so until held-out data is loaded.
+- Only California state ADU law is encoded. AB 956 and SB 1117 are captured but take effect 2027-01-01.
+- The law-freshness job hashes source text but does not yet parse semantic changes; a hash change means "review", not "this clause changed".
+- Overlay screening reads booleans from the demonstration parcel; it does not simulate overlay findings.
+- Financial estimates require a user-supplied flat fee rate and are illustrative.
 
 ---
 
@@ -569,10 +649,12 @@ Monetization hypotheses: free single-address triage, Pro subscriptions for unlim
 
 | Horizon | Deliverable |
 |---|---|
-| v1.0 (now) | Verified CA state ADU engine, live geocoding, full seven-engine pipeline, one-page sheet, API, 16 tests |
-| +30 days | Three real jurisdiction adapters with adopted code text and effective dates; `snapshot` verification |
-| +60 days | Real permit and precedent feeds; backtested calibration report; change-watch alerts |
-| +90 days | Additional states, automated claim checking, brokerage pilot, audit-log export |
+| v2.0 (now) | Captured-law provenance model, 10 engines, AB 956/SB 1117 gating, law-freshness job, auth/rate limits, batch API, geocode cache, audit + fact atoms, indexable JSON-LD pages, law-change hub, 62 tests, lint/typecheck/CI |
+| +30 days | Three real jurisdiction adapters with adopted code text, `captured_at`, effective dates and tested parcel-to-zone joins |
+| +60 days | Real permit and precedent feeds; backtested calibration observations; live webhook alert delivery |
+| +90 days | Additional states, automated claim checking, brokerage pilot, white-label municipal/lender tier |
+
+Delivered in v2.0 from the original "additional" list: overlay screening, impact-fee engine with SB 1117, § 66323 three-unit configurations, point-in-polygon parcel join, audit log and export, human verification queue, watchlists, MCP-style tools, effective-date timeline, public calibration endpoint, law-change content hub, and citable fact atoms with permanent URLs. Still requires real data: adapters, feeds, and semantic law-diff parsing.
 
 A jurisdiction is "supported" only when adopted code text is captured with URL and effective date, parcel-to-zone joins are tested against staff determinations, permits and precedent are joined by APN, and verification is set to `snapshot` with a captured-at date.
 
@@ -583,8 +665,8 @@ A jurisdiction is "supported" only when adopted code text is captured with URL a
 1. Fork and clone.
 2. Create a feature branch.
 3. Add tests for new engine behavior.
-4. Run `python -m pytest -q`.
-5. Never downgrade a verification status without explanation, and never fabricate source URLs.
+4. Run `python -m pytest`, `python -m ruff check .`, `python -m ruff format --check .` and `python -m mypy app`.
+5. Never claim real-time coverage, never fabricate source URLs, and never upgrade a verification status without a fresh `checked_at` and hash.
 
 See [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) for the re-verification procedure before changing any statutory rule.
 
@@ -592,8 +674,10 @@ See [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md) for the re-verification proce
 
 ## 22. References
 
-Official sources used for verified rules:
+Official sources captured in `app/law_registry.py` (all snapshots with `captured_at`/`checked_at`, never real-time):
 
+- [CA Gov. Code Chapter 13, Article 2 (§§ 66314–66331)](https://leginfo.legislature.ca.gov/faces/codes_displayText.xhtml?article=2&chapter=13.&division=1.&lawCode=GOV&part=&title=7.)
+- [CA Gov. Code § 66311.5 (impact fees)](https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66311.5)
 - [CA Gov. Code § 66313](https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66313)
 - [CA Gov. Code § 66314](https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66314)
 - [CA Gov. Code § 66315](https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66315)
@@ -601,6 +685,11 @@ Official sources used for verified rules:
 - [CA Gov. Code § 66323](https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=GOV&sectionNum=66323)
 - [HCD ADU fact sheet](https://www.hcd.ca.gov/sites/default/files/docs/planning-and-community/adu.pdf)
 - [HCD ADU handbook](https://www.hcd.ca.gov/sites/default/files/docs/policy-and-research/adu-handbook-update.pdf)
+- [AB 956 bill text (Ch. 791, Stats. 2026)](https://leginfo.legislature.ca.gov/faces/billTextClient.xhtml?bill_id=202520260AB956)
+- [SB 1117 bill text (Ch. 809, Stats. 2026)](https://leginfo.legislature.ca.gov/faces/billTextClient.xhtml?bill_id=202520260SB1117)
+- [BBK summary of AB 956 and SB 1117 (22 Oct 2026)](https://bbklaw.com/resources/la102226-california-further-expands-state-accessory-dwelling-unit-law)
+- [Pew: ADUs can meaningfully boost housing supply (Oct 2026)](https://www.pew.org/en/research-and-analysis/reports/2026/10/accessory-dwelling-units-can-meaningfully-boost-housing-supply)
+- [Google Search Central: AI optimization guide](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)
 - [US Census Bureau geocoder](https://geocoding.geo.census.gov/geocoder/geographies/onelineaddress)
 
 ---

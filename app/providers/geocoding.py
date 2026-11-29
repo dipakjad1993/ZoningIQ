@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import math
+import time
 from typing import Any
 
 import httpx
+from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.models import GeocodeCache
+from app.provenance import sha256_text, utcnow
 from app.providers.base import GeocodingProvider
 
 _GEO_KEY_HINTS = {
@@ -35,67 +40,12 @@ def _extract_geography(geographies: dict[str, Any]) -> dict[str, Any]:
     return found
 
 
-class CensusGeocoder(GeocodingProvider):
-    """Live geocoding against the free, no-key US Census Bureau geocoder.
-
-    Returns coordinates and Census geographies only. Zoning is *never* inferred
-    from coordinates by this provider - that requires an authoritative local
-    GIS/zoning feed and is handled by the pluggable zoning providers.
-    """
-
-    name = "US Census Bureau Geocoder (live)"
-
-    def geocode(
-        self, address: str | None, city: str | None, state: str | None
-    ) -> dict[str, Any]:
-        parts = [p.strip() for p in (address, city, state) if p and p.strip()]
-        if not parts:
-            return _error("no address supplied")
-        if not settings.geocode_enabled:
-            return _error("geocoding disabled by configuration")
-
-        one_line = ", ".join(parts)
-        params = {
-            "address": one_line,
-            "benchmark": settings.census_benchmark,
-            "vintage": settings.census_vintage,
-            "format": "json",
-        }
-        try:
-            response = httpx.get(
-                settings.census_geocoder_url,
-                params=params,
-                timeout=settings.request_timeout_s,
-                headers={"User-Agent": "ZoningIQ/1.0 (zoning feasibility research)"},
-            )
-            response.raise_for_status()
-            payload = response.json()
-        except Exception as exc:  # network / parse failures must never crash analysis
-            return _error(f"geocoder unavailable: {type(exc).__name__}: {exc}")
-
-        matches = (payload.get("result") or {}).get("addressMatches") or []
-        if not matches:
-            return _error("no census match for the supplied address")
-
-        match = matches[0]
-        coords = match.get("coordinates") or {}
-        geo = _extract_geography(match.get("geographies") or {})
-        return {
-            "ok": True,
-            "provider": self.name,
-            "query": one_line,
-            "matched_address": match.get("matchedAddress"),
-            "latitude": coords.get("y"),
-            "longitude": coords.get("x"),
-            "geographies": geo,
-            "place": (geo.get("place") or {}).get("name"),
-            "county": (geo.get("county") or {}).get("name"),
-            "state": (geo.get("state") or {}).get("name"),
-            "error": None,
-        }
+def _cache_key(address: str | None, city: str | None, state: str | None) -> str:
+    parts = [p.strip().lower() for p in (address, city, state) if p and p.strip()]
+    return sha256_text("|".join(parts))[:32]
 
 
-def _error(message: str) -> dict[str, Any]:
+def _error(message: str, *, cache_hit: bool = False) -> dict[str, Any]:
     return {
         "ok": False,
         "provider": "US Census Bureau Geocoder (live)",
@@ -107,8 +57,100 @@ def _error(message: str) -> dict[str, Any]:
         "place": None,
         "county": None,
         "state": None,
+        "cache_hit": cache_hit,
         "error": message,
     }
+
+
+class CensusGeocoder(GeocodingProvider):
+    name = "US Census Bureau Geocoder (live)"
+
+    def geocode(
+        self,
+        address: str | None,
+        city: str | None,
+        state: str | None,
+        db: Session | None = None,
+    ) -> dict[str, Any]:
+        parts = [p.strip() for p in (address, city, state) if p and p.strip()]
+        if not parts:
+            return _error("no address supplied")
+        if not settings.geocode_enabled:
+            return _error("geocoding disabled by configuration")
+
+        key = _cache_key(address, city, state)
+        if db is not None:
+            cached = db.query(GeocodeCache).filter(GeocodeCache.cache_key == key).first()
+            if cached is not None:
+                age = (utcnow() - cached.captured_at).total_seconds()
+                if age <= settings.geocode_cache_ttl_s:
+                    cached_payload = dict(cached.payload_json)
+                    cached_payload["cache_hit"] = True
+                    return cached_payload
+
+        one_line = ", ".join(parts)
+        params = {
+            "address": one_line,
+            "benchmark": settings.census_benchmark,
+            "vintage": settings.census_vintage,
+            "format": "json",
+        }
+        payload: dict[str, Any] | None = None
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                response = httpx.get(
+                    settings.census_geocoder_url,
+                    params=params,
+                    timeout=settings.request_timeout_s,
+                    headers={"User-Agent": "ZoningIQ/2.0 (zoning feasibility research)"},
+                )
+                response.raise_for_status()
+                payload = response.json()
+                break
+            except Exception as exc:
+                last_error = exc
+                if attempt < 2:
+                    time.sleep(math.pow(2, attempt) * 0.25)
+        if payload is None:
+            return _error(f"geocoder unavailable after 3 attempts: {type(last_error).__name__}: {last_error}")
+
+        matches = (payload.get("result") or {}).get("addressMatches") or []
+        if not matches:
+            result = _error("no census match for the supplied address")
+        else:
+            match = matches[0]
+            coords = match.get("coordinates") or {}
+            geo = _extract_geography(match.get("geographies") or {})
+            result = {
+                "ok": True,
+                "provider": self.name,
+                "query": one_line,
+                "matched_address": match.get("matchedAddress"),
+                "latitude": coords.get("y"),
+                "longitude": coords.get("x"),
+                "geographies": geo,
+                "place": (geo.get("place") or {}).get("name"),
+                "county": (geo.get("county") or {}).get("name"),
+                "state": (geo.get("state") or {}).get("name"),
+                "cache_hit": False,
+                "error": None,
+            }
+        if db is not None:
+            existing = db.query(GeocodeCache).filter(GeocodeCache.cache_key == key).first()
+            if existing is None:
+                db.add(
+                    GeocodeCache(
+                        cache_key=key,
+                        payload_json={k: v for k, v in result.items() if k != "cache_hit"},
+                        captured_at=utcnow(),
+                    )
+                )
+            else:
+                existing.payload_json = {k: v for k, v in result.items() if k != "cache_hit"}
+                existing.captured_at = utcnow()
+            db.commit()
+        return result
 
 
 geocoder = CensusGeocoder()

@@ -1,21 +1,51 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Verdict = Literal["fits", "does_not_fit", "needs_variance", "unknown"]
-Verification = Literal["verified", "snapshot", "illustrative", "live"]
+Verification = Literal["verified", "snapshot", "live", "illustrative", "stale_pending_review", "superseded"]
+CitationRole = Literal["statute", "ordinance", "parcel", "precedent", "permit", "geocoding", "note"]
+
+
+def utcnow_iso() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _safe_http_url(value: str | None) -> str | None:
+    if not value:
+        return None
+    lowered = value.strip().lower()
+    if not (lowered.startswith("https://") or lowered.startswith("http://")):
+        return None
+    return value
 
 
 class Citation(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    citation_id: str
     label: str
     section: str | None = None
     source_url: str | None = None
     effective_date: str | None = None
+    effective_date_precision: Literal["day", "month", "year", "unknown"] = "day"
     verification: Verification = "illustrative"
     quote: str | None = None
+    quote_exact: str | None = None
+    role: CitationRole = "note"
+    captured_at: str | None = None
+    checked_at: str | None = None
+    source_sha256: str | None = None
+    superseded_by: str | None = None
+    freshness_note: str | None = None
+
+    @field_validator("source_url")
+    @classmethod
+    def only_http(cls, value: str | None) -> str | None:
+        return _safe_http_url(value)
 
 
 class ScopeInput(BaseModel):
@@ -31,10 +61,37 @@ class ScopeInput(BaseModel):
     side_setback_ft: float | None = Field(default=None, ge=0)
     rear_setback_ft: float | None = Field(default=None, ge=0)
     existing_primary_sf: float | None = Field(default=None, ge=0)
+    total_floor_area_sf: float | None = Field(default=None, ge=0)
+    footprint_sf: float | None = Field(default=None, ge=0)
+    conversion_in_place: bool = False
+    existing_units: int = Field(default=1, ge=0)
+    num_detached_adus: int = Field(default=1, ge=0)
+    num_converted_adus: int = Field(default=0, ge=0)
+    num_jadus: int = Field(default=0, ge=0)
+    impact_fee_per_sf: float | None = Field(default=None, ge=0)
     proposed_structure: Literal[
-        "detached_adu", "attached_adu", "addition", "duplex", "triplex",
-        "accessory_structure", "home_office", "other",
+        "detached_adu",
+        "attached_adu",
+        "addition",
+        "duplex",
+        "triplex",
+        "accessory_structure",
+        "home_office",
+        "other",
     ] = "other"
+
+    @model_validator(mode="after")
+    def area_consistency(self) -> ScopeInput:
+        if (
+            self.total_floor_area_sf is not None
+            and self.footprint_sf is not None
+            and self.stories
+            and self.stories > 0
+        ):
+            derived = self.footprint_sf * self.stories
+            if abs(derived - self.total_floor_area_sf) > 1e-6:
+                raise ValueError("footprint_sf x stories conflicts with total_floor_area_sf")
+        return self
 
 
 class AnalysisRequest(BaseModel):
@@ -49,17 +106,38 @@ class AnalysisRequest(BaseModel):
     agent_claims: str | None = None
     zone_code_override: str | None = None
     jurisdiction: str | None = None
+    as_of: str | None = None
+
+    @field_validator("as_of")
+    @classmethod
+    def valid_as_of(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            datetime.strptime(value, "%Y-%m-%d")
+        except ValueError as exc:
+            raise ValueError("as_of must be YYYY-MM-DD") from exc
+        return value
+
+    @field_validator("agent_claims")
+    @classmethod
+    def bounded_claims(cls, value: str | None) -> str | None:
+        if value and len(value) > 8000:
+            raise ValueError("agent_claims exceeds 8000 characters")
+        return value
 
 
 class CodeResolverResult(BaseModel):
     jurisdiction: str | None = None
     jurisdiction_id: int | None = None
+    jurisdiction_slug: str | None = None
     zone_code: str | None = None
     zone_name: str | None = None
     zone_category: str | None = None
     ordinance_summary: str | None = None
     effective_date: str | None = None
     geocoding: dict[str, Any] = Field(default_factory=dict)
+    parcel_match: dict[str, Any] = Field(default_factory=dict)
     data_gaps: list[str] = Field(default_factory=list)
     citations: list[Citation] = Field(default_factory=list)
 
@@ -109,7 +187,7 @@ class AduResult(BaseModel):
     eligible: bool | None = None
     pathway: str | None = None
     checks: list[AduCheck] = Field(default_factory=list)
-    application_killers: list[str] = Field(default_factory=list)
+    application_killers: list[dict[str, str]] = Field(default_factory=list)
     citations: list[Citation] = Field(default_factory=list)
 
 
@@ -118,6 +196,7 @@ class PrecedentCaseResult(BaseModel):
     case_type: str
     requested_use: str
     outcome: str
+    outcome_class: str = "other"
     decision_year: int | None = None
     summary: str | None = None
     similarity: float = 0.0
@@ -132,8 +211,10 @@ class PrecedentResult(BaseModel):
     sample_size: int = 0
     approvals: int = 0
     method: str = ""
+    method_version: str = "wilson-unweighted-v2"
     confidence_label: str = "insufficient data"
     cases: list[PrecedentCaseResult] = Field(default_factory=list)
+    outcome_classes: dict[str, int] = Field(default_factory=dict)
     brief: str = ""
     citations: list[Citation] = Field(default_factory=list)
 
@@ -149,6 +230,8 @@ class PermitResult(BaseModel):
 
 class ChangeItem(BaseModel):
     title: str
+    bill_number: str | None = None
+    chapter: str | None = None
     status: str
     changed_on: str | None = None
     effective_on: str | None = None
@@ -156,11 +239,14 @@ class ChangeItem(BaseModel):
     relevance: str = ""
     source_url: str | None = None
     verification: Verification = "illustrative"
+    in_effect_on_as_of: bool = False
+    citation: Citation | None = None
 
 
 class ChangeWatcherResult(BaseModel):
     changes: list[ChangeItem] = Field(default_factory=list)
     flagged_count: int = 0
+    future_effective_count: int = 0
     citations: list[Citation] = Field(default_factory=list)
 
 
@@ -178,21 +264,72 @@ class ScoringResult(BaseModel):
     label: str
     components: list[ScoringComponent] = Field(default_factory=list)
     method: str = ""
+    band_kind: str = "heuristic confidence band (not a calibrated probability)"
 
 
 class ClaimCheck(BaseModel):
     claim: str
     assessment: str
     evidence: str | None = None
+    citation_id: str | None = None
+
+
+class OverlayResult(BaseModel):
+    overlays: list[dict[str, Any]] = Field(default_factory=list)
+    binding_overlay: str | None = None
+    note: str = ""
+    citations: list[Citation] = Field(default_factory=list)
+
+
+class FeeResult(BaseModel):
+    total_estimated_fees: float | None = None
+    exempt_sf: float = 0.0
+    chargeable_sf: float = 0.0
+    method: str = ""
+    note: str = ""
+    citations: list[Citation] = Field(default_factory=list)
+
+
+class AdUCombinationResult(BaseModel):
+    configurations: list[dict[str, Any]] = Field(default_factory=list)
+    max_units: int = 0
+    note: str = ""
+    citations: list[Citation] = Field(default_factory=list)
+
+
+class CalibrationResult(BaseModel):
+    calibrated: bool = False
+    held_out_cases: int = 0
+    coverage_at_90: float | None = None
+    note: str = ""
+
+
+class FreshnessItem(BaseModel):
+    rule_key: str
+    section: str
+    verification: Verification
+    captured_at: str | None = None
+    checked_at: str | None = None
+    source_sha256: str | None = None
+    source_url: str | None = None
+    note: str | None = None
+
+
+class ProvenanceResult(BaseModel):
+    citation_count: int = 0
+    stale_count: int = 0
+    illustrative_count: int = 0
+    oldest_checked_at: str | None = None
+    freshness: list[FreshnessItem] = Field(default_factory=list)
 
 
 class AnalysisResult(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     id: int | None = None
-    generated_at: str = Field(
-        default_factory=lambda: datetime.now(timezone.utc).isoformat()
-    )
+    generated_at: str = Field(default_factory=utcnow_iso)
+    as_of: str = ""
+    version: str = "2.0.0"
     request: AnalysisRequest
     code_resolver: CodeResolverResult
     use_matrix: UseMatrixResult
@@ -202,6 +339,11 @@ class AnalysisResult(BaseModel):
     permit_history: PermitResult
     change_watcher: ChangeWatcherResult
     scoring: ScoringResult
+    overlays: OverlayResult = Field(default_factory=OverlayResult)
+    fees: FeeResult = Field(default_factory=FeeResult)
+    adu_combinations: AdUCombinationResult = Field(default_factory=AdUCombinationResult)
+    calibration: CalibrationResult = Field(default_factory=CalibrationResult)
+    provenance: ProvenanceResult = Field(default_factory=ProvenanceResult)
     claim_checks: list[ClaimCheck] = Field(default_factory=list)
     buildable_envelope_summary: str = ""
     variance_risk_brief: str = ""

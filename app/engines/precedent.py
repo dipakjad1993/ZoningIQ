@@ -1,15 +1,36 @@
 from __future__ import annotations
 
 import math
+from datetime import date
+from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.engines.utils import normalize_use
 from app.models import Jurisdiction, PrecedentCase, ZoneDistrict
-from app.providers.base import citation
+from app.provenance import make_citation, utcnow_iso
 from app.schemas import AnalysisRequest, PrecedentCaseResult, PrecedentResult
 
 Z = 1.645
+MAX_CASES = 25
+SIM_BASE = 0.7
+SIM_ZONE_BONUS = 0.1
+SIM_USE_BONUS = 0.1
+SIM_DECAY_PER_YEAR = 0.01
+SIM_DECAY_CAP = 0.25
+
+
+def classify_outcome(outcome: str | None) -> str:
+    text = (outcome or "").strip().lower()
+    if text.startswith("approv"):
+        return "approved"
+    if text.startswith("deni"):
+        return "denied"
+    if "withdraw" in text:
+        return "withdrawn"
+    if "pending" in text or "continu" in text:
+        return "pending"
+    return "other"
 
 
 def wilson(approvals: int, total: int) -> tuple[float, float, float]:
@@ -18,12 +39,20 @@ def wilson(approvals: int, total: int) -> tuple[float, float, float]:
     p = approvals / total
     denom = 1 + Z * Z / total
     center = (p + Z * Z / (2 * total)) / denom
-    half = (
-        Z
-        * math.sqrt(p * (1 - p) / total + Z * Z / (4 * total * total))
-        / denom
-    )
+    half = Z * math.sqrt(p * (1 - p) / total + Z * Z / (4 * total * total)) / denom
     return max(0.0, center - half), min(1.0, center + half), center
+
+
+def similarity(case: PrecedentCase, wanted: str, zone: ZoneDistrict | None, as_of_year: int) -> float:
+    score = SIM_BASE
+    factors: dict[str, Any] = case.key_factors or {}
+    if factors.get("zone") and factors.get("zone") == (zone.code if zone else None):
+        score += SIM_ZONE_BONUS
+    if factors.get("intended_use") == wanted:
+        score += SIM_USE_BONUS
+    if case.decision_year:
+        score -= min(SIM_DECAY_CAP, max(0, as_of_year - case.decision_year) * SIM_DECAY_PER_YEAR)
+    return round(min(1.0, score), 3)
 
 
 def build(
@@ -31,49 +60,53 @@ def build(
     request: AnalysisRequest,
     jurisdiction: Jurisdiction | None,
     zone: ZoneDistrict | None,
+    *,
+    as_of: str | None = None,
 ) -> PrecedentResult:
     result = PrecedentResult()
+    as_of = as_of or request.as_of
+    as_of_year = date.fromisoformat(as_of).year if as_of else date.today().year
     if not jurisdiction:
         result.brief = (
             "No jurisdiction resolved, so no local precedent search was possible. "
             "Approval probabilities are jurisdiction-specific and are never guessed."
         )
+        result.method = (
+            f"Not run: no jurisdiction. Configured z={Z}, top_n={MAX_CASES}, "
+            f"similarity_weighting=false, as_of_year={as_of_year}."
+        )
         return result
 
     wanted = normalize_use(request.intended_use)
-    all_cases = (
-        db.query(PrecedentCase)
-        .filter(PrecedentCase.jurisdiction_id == jurisdiction.id)
-        .all()
-    )
+    all_cases = db.query(PrecedentCase).filter(PrecedentCase.jurisdiction_id == jurisdiction.id).all()
     pool: list[tuple[PrecedentCase, float]] = []
     for case in all_cases:
         if normalize_use(case.requested_use) != wanted:
             continue
-        similarity = 0.7
-        factors = case.key_factors or {}
-        if factors.get("zone") and factors.get("zone") == (zone.code if zone else None):
-            similarity += 0.1
-        if factors.get("intended_use") == wanted:
-            similarity += 0.1
-        if case.decision_year:
-            similarity -= min(0.25, max(0, 2026 - case.decision_year) * 0.01)
-        similarity = round(min(1.0, similarity), 3)
-        pool.append((case, similarity))
+        pool.append((case, similarity(case, wanted, zone, as_of_year)))
 
     pool.sort(key=lambda pair: (-pair[1], -(pair[0].decision_year or 0)))
-    selected = pool[:25]
+    selected = pool[:MAX_CASES]
     result.sample_size = len(selected)
-    result.approvals = sum(
-        1 for case, _ in selected if case.outcome.lower().startswith("approv")
-    )
+    classes: dict[str, int] = {}
+    for case, _ in selected:
+        label = classify_outcome(case.outcome)
+        classes[label] = classes.get(label, 0) + 1
+    result.outcome_classes = classes
+    result.approvals = classes.get("approved", 0)
     low, high, center = wilson(result.approvals, result.sample_size)
     result.approval_low = round(low, 3)
     result.approval_high = round(high, 3)
     result.point_estimate = round(center, 3)
     result.method = (
-        "Wilson score interval (90%) on approved / total similar local cases; "
-        "cases weighted by use, district, and recency similarity."
+        f"Wilson score interval at 90% (z={Z}) on approved/total among the {MAX_CASES} "
+        "most similar local cases. Cases are ranked and truncated by a similarity "
+        "score (base 0.7, +0.1 same district, +0.1 same use, -0.01 per year up to "
+        f"0.25; as_of_year={as_of_year}). Similarity does NOT weight the count: every "
+        "selected case contributes exactly one trial. Outcomes beginning with "
+        "'approv' (including 'approved with conditions') count as approvals; "
+        "denied/withdrawn/pending/other do not. This is a heuristic band over "
+        "self-selected historical cases, not a calibrated prediction."
     )
     if result.sample_size >= 20:
         result.confidence_label = "moderate"
@@ -84,27 +117,30 @@ def build(
     else:
         result.confidence_label = "insufficient data"
 
-    for case, similarity in selected:
+    for case, score in selected:
         result.cases.append(
             PrecedentCaseResult(
                 case_number=case.case_number,
                 case_type=case.case_type,
                 requested_use=case.requested_use,
                 outcome=case.outcome,
+                outcome_class=classify_outcome(case.outcome),
                 decision_year=case.decision_year,
                 summary=case.summary,
-                similarity=similarity,
+                similarity=score,
                 source_url=case.source_url,
                 verification=case.verification,  # type: ignore[arg-type]
             )
         )
         result.citations.append(
-            citation(
+            make_citation(
                 label=f"Precedent {case.case_number}",
                 source_url=case.source_url,
                 effective_date=str(case.decision_year) if case.decision_year else None,
-                verification=case.verification,
+                verification=case.verification,  # type: ignore[arg-type]
                 quote=case.summary,
+                role="precedent",
+                captured_at=(case.captured_at.isoformat() if case.captured_at else utcnow_iso()),
             )
         )
 
@@ -118,10 +154,11 @@ def build(
     else:
         result.brief = (
             f"Based on {result.sample_size} similar {wanted.replace('_', ' ')} case(s) "
-            f"in {jurisdiction.name} ({result.approvals} approved), the estimated "
-            f"approval band is {low * 100:.0f}-{high * 100:.0f}% at 90% confidence "
-            f"(point estimate {center * 100:.0f}%). Confidence: {result.confidence_label}. "
-            "This is a statistical summary of past decisions, not a prediction of any "
-            "specific outcome, and it inherits the verification status of its sources."
+            f"in {jurisdiction.name} ({result.approvals} approved, including conditional "
+            f"approvals), the estimated band is {low * 100:.0f}-{high * 100:.0f}% at "
+            f"90% confidence (point estimate {center * 100:.0f}%). Confidence: "
+            f"{result.confidence_label}. This is a heuristic summary of past decisions, "
+            "not a prediction of any specific outcome, and it inherits the verification "
+            "status of its sources."
         )
     return result

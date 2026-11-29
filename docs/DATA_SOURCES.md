@@ -1,10 +1,10 @@
 # Data sources and verification register
 
-## Verified sources (checked against official pages during build)
+## Captured sources (NOT real-time)
 
-All links below are official California sources. Effective dates are taken from the amendment notes on the official code pages.
+All links below are official California sources. Effective dates are taken from the amendment notes on the official code pages. Every row is a **captured snapshot** with `captured_at = 2026-11-29T00:00:00+00:00` and a `checked_at` timestamp in `law_freshness`. ZoningIQ does not claim real-time coverage or 100% accuracy, and it will downgrade any rule to `stale_pending_review` when the source hash changes.
 
-| Rule | Citation | Effective | Verified quote (excerpt) |
+| Rule | Citation | Effective | Exact quote (captured excerpt) |
 |---|---|---|---|
 | ADU definition, JADU ≤ 500 sf | Gov. Code § 66313 (SB 543, Stats. 2025, Ch. 520) | 2026-01-01 | "Junior accessory dwelling unit means a unit that is no more than 500 square feet of interior livable space..." |
 | Local ADU ordinance standards; no minimum lot size | Gov. Code § 66314(b)(1) (AB 1170, Stats. 2025, Ch. 67) | 2026-01-01 | "These standards shall not include requirements on minimum lot size." |
@@ -16,7 +16,10 @@ All links below are official California sources. Effective dates are taken from 
 | No owner-occupancy requirement; 30-day rental minimum allowed | Gov. Code § 66315 (Stats. 2024, Ch. 7) | 2024-03-25 | "No additional standards... shall be used or imposed, including an owner-occupant requirement, except that a local agency may require that the property may be used for rentals of terms 30 days or longer." |
 | Local size floor 850 sf / 1,000 sf for 2+ bedrooms; height floors 16/18/25 ft | Gov. Code § 66321(b)(2), (b)(4) (SB 543) | 2026-01-01 | "A local agency shall not establish... a maximum square footage requirement... that is less than... 850 square feet... [or] 1,000 square feet... for more than one bedroom." |
 | Ministerial approval paths; no cure of nonconforming conditions | Gov. Code § 66323(a)-(c) (SB 543) | 2026-01-01 | "a local agency shall ministerially approve an application... [and] shall not require... the correction of nonconforming zoning conditions." |
-| Plain-language summary of prohibited local restrictions | HCD ADU fact sheet | current at build time | "Jurisdictions may... not... impose minimum lot size requirements... [or] require rear and side setbacks greater than four feet..." |
+| Plain-language summary of prohibited local restrictions | HCD ADU fact sheet | captured 2026-11-29 | "Jurisdictions may... not... impose minimum lot size requirements... [or] require rear and side setbacks greater than four feet..." |
+| Two detached by-right ADUs | AB 956, Ch. 791, Stats. 2026, § 66323(a)(2) | 2027-01-01 | Two detached new-construction ADUs on a single-family lot, each cappable at 800 sf; signed 2026-09-29, effective under Gov. Code § 9600. |
+| Marginal impact fees above 750 sf | SB 1117, Ch. 809, Stats. 2026, § 66311.5(c) | 2027-01-01 | For lots with no more than two ADUs, impact fees apply only to area above 750 sf; charter cities included. |
+| Article 2 provenance note | Stats. 2024, Ch. 7, Sec. 20; § 66314 amended by Stats. 2025, Ch. 67, § 109 (AB 1170) | 2026-01-01 | Article 2 (§§ 66314–66331) was added in 2024; § 66314's current text is the 2025 amendment effective 1 January 2026. Do not conflate the two. |
 
 URLs:
 
@@ -48,4 +51,11 @@ The seeded jurisdictions (Los Angeles, San Francisco, Oakland), zone dimensions,
 
 ## Re-verification procedure
 
-State law changes frequently. At minimum each quarter: re-fetch each leginfo section, diff the text, update effective dates, and re-run `python -m pytest -q`. Any change that alters a field in `STATE_RULES` (`app/engines/adu.py`) must be accompanied by an updated citation and a new verification date.
+State law changes frequently. The automated procedure is:
+
+1. `POST /api/jobs/law-refresh` (or a scheduler) fetches each URL in `app/law_registry.py`, hashes the body with SHA-256, writes an immutable `source_snapshots` row, updates `checked_at`, and compares the hash with `law_freshness.source_sha256`.
+2. On mismatch the rule is set to `stale_pending_review` and a `law_change_events` row is written. It cannot be used as `verified` until a human reviews the diff and records a decision in `/api/verification-queue`.
+3. Update `effective_date` and `quote_exact` in `law_registry.py` when the change is confirmed, then re-run `python -m pytest`, `python -m ruff check .`, `python -m ruff format --check .` and `python -m mypy app`.
+4. The data gate tests (`tests/test_provenance.py`, `tests/test_law_watch.py`) fail if any citation lacks a `checked_at`, a hash, or an exact quote, or if the AB 956/SB 1117 effective dates regress.
+
+Never upgrade a verification status without a fresh hash and `checked_at`. Never fabricate a source URL.

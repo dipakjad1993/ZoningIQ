@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>California ADU law changes and provenance register | ZoningIQ</title>
+<link rel="canonical" href="/law/changes">
+<meta name="description" content="Captured, date-stamped changes to California ADU law including AB 956 and SB 1117 effective 1 January 2027, with exact sections and checked_at timestamps.">
+<script type="application/ld+json">{{ json_ld | safe }}</script>
+<style>
+  body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#12203a;background:#f6f8fc;margin:0;line-height:1.5}
+  main{max-width:960px;margin:0 auto;padding:28px 20px 60px}
+  h1{font-size:28px;letter-spacing:-.4px;margin:0 0 6px}
+  h2{font-size:15px;text-transform:uppercase;letter-spacing:.5px;color:#475569;margin:24px 0 8px;border-bottom:1px solid #e2e8f0}
+  .card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:20px;margin-bottom:16px}
+  .muted{color:#64748b;font-size:12px}
+  .pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700}
+  .snapshot{background:#fef3c7;color:#92400e}
+  .stale_pending_review{background:#fee2e2;color:#991b1b}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top}
+  th{font-size:11px;text-transform:uppercase;color:#64748b}
+  a{color:#1d4ed8}
+</style>
+</head>
+<body>
+<main>
+  <article>
+    <h1>California ADU law changes: exact sections, exact dates, honest provenance</h1>
+    <p class="muted">Generated from ZoningIQ's captured source register. This page is not real-time. Every rule below carries a checked_at timestamp.</p>
+
+    <section class="card">
+      <h2>Enacted changes</h2>
+      {% for change in changes %}
+      <div class="card">
+        <h3>{{ change.title }}</h3>
+        <p class="muted">{{ change.bill_number or '' }} {{ change.chapter or '' }} &middot; status: {{ change.status }} &middot; effective {{ change.effective_on or 'unknown' }} &middot; checked {{ change.checked_at or 'unknown' }}</p>
+        <p>{{ change.summary or '' }}</p>
+        {% if change.source_url %}<p><a href="{{ change.source_url }}" rel="nofollow noopener">Official source</a></p>{% endif %}
+      </div>
+      {% else %}<p class="muted">No enacted changes loaded.</p>{% endfor %}
+    </section>
+
+    <section class="card">
+      <h2>Statutory source register</h2>
+      <table><tr><th>Rule</th><th>Section</th><th>Effective</th><th>Checked</th><th>Verification</th></tr>
+      {% for rule in rules %}<tr><td>{{ rule.rule_key }}</td><td>{{ rule.section }}</td><td>{{ rule.effective_date }}</td><td>{{ rule.checked_at }}</td><td><span class="pill {{ rule.verification }}">{{ rule.verification }}</span></td></tr>{% endfor %}
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>What ZoningIQ does not claim</h2>
+      <p class="muted">This tool does not claim real-time coverage or 100% accuracy. A captured snapshot is evidence of what an official source said at a recorded time. Re-check effective dates at the moment of filing. This is research support, not legal advice.</p>
+    </section>
+  </article>
+</main>
+</body>
+</html>

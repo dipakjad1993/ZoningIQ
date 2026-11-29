@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.engines.utils import citation_from_row, normalize_use
+from app.engines.utils import normalize_use
 from app.models import Jurisdiction, UseRule, ZoneDistrict
+from app.provenance import citation_from_row
 from app.schemas import AnalysisRequest, UseMatrixResult, UseMatrixRow
 
 
@@ -16,8 +17,11 @@ def build(
     result = UseMatrixResult()
     if not jurisdiction or not zone:
         result.rows.append(
-            UseMatrixRow(use=normalize_use(request.intended_use), status="unknown",
-                         note="No jurisdiction/zone resolved.")
+            UseMatrixRow(
+                use=normalize_use(request.intended_use),
+                status="unknown",
+                note="No jurisdiction/zone resolved.",
+            )
         )
         return result
 
@@ -34,16 +38,17 @@ def build(
     for rule in rules:
         key = normalize_use(rule.use_name)
         seen.add(key)
+        citation = citation_from_row(rule, "Use rule", "ordinance")
         result.rows.append(
             UseMatrixRow(
                 use=rule.use_name,
                 status=rule.status,  # type: ignore[arg-type]
                 code_section=rule.code_section,
                 note=rule.notes,
-                citation=citation_from_row(rule, "Use rule"),
+                citation=citation,
             )
         )
-        result.citations.append(citation_from_row(rule, "Use rule"))
+        result.citations.append(citation)
 
     for status, uses in (
         ("permitted", zone.permitted_uses),
@@ -54,14 +59,15 @@ def build(
             if normalize_use(use) in seen:
                 continue
             seen.add(normalize_use(use))
+            citation = citation_from_row(zone, "Zoning district use schedule", "ordinance")
             row = UseMatrixRow(
                 use=use,
                 status=status,  # type: ignore[arg-type]
                 code_section=zone.code_section,
-                citation=citation_from_row(zone, "Zoning district use schedule"),
+                citation=citation,
             )
             result.rows.append(row)
-            result.citations.append(row.citation)  # type: ignore[arg-type]
+            result.citations.append(citation)
 
     match = next((row for row in result.rows if normalize_use(row.use) == wanted), None)
     if match:

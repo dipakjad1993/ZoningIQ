@@ -42,7 +42,10 @@ th { font-size:11px; text-transform:uppercase; letter-spacing:.4px; color:var(--
 .fits,.permitted,true { background:#dcfce7; color:#166534; }
 .needs_variance,.conditional { background:#fef3c7; color:#92400e; }
 .does_not_fit,.prohibited,false { background:#fee2e2; color:#991b1b; }
-.unknown { background:#e2e8f0; color:#475569; }
+.unknown,.illustrative,.superseded { background:#e2e8f0; color:#475569; }
+.verified,.live { background:#dcfce7; color:#166534; }
+.snapshot { background:#fef3c7; color:#92400e; }
+.stale_pending_review { background:#fee2e2; color:#991b1b; }
 .small { font-size:11px; color:var(--muted); }
 a { color:var(--blue); }
 .disclaimers { margin-top:18px; color:var(--muted); font-size:12px; }
