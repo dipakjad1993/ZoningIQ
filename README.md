@@ -2,7 +2,7 @@
 
 **Parcel-level zoning and entitlement feasibility — address in, cited answer out.**
 
-![Python](https://img.shields.io/badge/Python-3.11%2B-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688) ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-orange) ![Tests](https://img.shields.io/badge/tests-79%20passed-brightgreen) ![Quality](https://img.shields.io/badge/ruff-mypy-CI-green) ![License](https://img.shields.io/badge/license-MIT-green) ![Real-time](https://img.shields.io/badge/real--time-NO-red)
+![Python](https://img.shields.io/badge/Python-3.11%2B-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.140-009688) ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-orange) ![Tests](https://img.shields.io/badge/tests-79%20passed-brightgreen) ![Quality](https://img.shields.io/badge/ruff-mypy-CI-green) ![License](https://img.shields.io/badge/license-MIT-green) ![Real-time](https://img.shields.io/badge/real--time-NO-red)
 
 > The highest-value fact about a parcel is not its price — it is what you are **legally allowed to do with it**. ZoningIQ turns that into a fast, cited, date-stamped answer. Every claim carries a source, an effective date, a `checked_at` timestamp and a verification class. When it does not know, it says so.
 
