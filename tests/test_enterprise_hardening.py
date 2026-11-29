@@ -43,7 +43,7 @@ def test_law_change_resolve_restores_verified_state():
     with SessionLocal() as db:
         row = db.query(LawFreshness).filter(LawFreshness.rule_key == "parking").first()
         row.raw_sha256 = None
-        row.source_sha256 = sha256_text("a different captured passage")
+        row.quote_sha256 = sha256_text("a different captured passage")
         row.verification = "verified"
         db.commit()
         refresh(db, allow_network=False)

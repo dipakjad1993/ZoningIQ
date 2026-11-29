@@ -4,7 +4,7 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from app.config import ROOT
+from app.config import ROOT, settings
 from app.engines.short_term_rental import assess_claim
 from app.schemas import AnalysisResult
 from app.seo import json_ld
@@ -33,9 +33,9 @@ def render_web_report(result: AnalysisResult, canonical_url: str, nonce: str = "
         generated_at=result.generated_at,
         score=result.scoring.score,
         canonical_url=canonical_url,
-        json_ld=json_ld(result),
+        json_ld=json_ld(result, nonce),
         nonce=nonce,
-        noindex=True,
+        noindex=settings.enforce_noindex,
     )
 
 

@@ -29,25 +29,24 @@ def match_jurisdiction(db: Session, request: AnalysisRequest, geocode: dict) -> 
 def match_parcel(
     db: Session, jurisdiction: Jurisdiction, request: AnalysisRequest, geocode: dict
 ) -> tuple[Parcel | None, dict]:
+    parcels = db.query(Parcel).filter(Parcel.jurisdiction_id == jurisdiction.id).all()
     candidates = [request.apn, request.address]
     for candidate in candidates:
         key = norm(candidate)
         if not key:
             continue
-        parcels = db.query(Parcel).filter(Parcel.jurisdiction_id == jurisdiction.id).all()
         for candidate_parcel in parcels:
             values = [candidate_parcel.apn, candidate_parcel.address]
-            if any(key == norm(value) or key in norm(value) for value in values if value):
+            if any(key == norm(value) for value in values if value):
                 return candidate_parcel, {
                     "method": "apn_or_address",
                     "confidence": 0.85,
                     "note": (
-                        "String match. Confirm against the assessor parcel map; "
-                        "common names can produce false positives."
+                        "Exact normalised identifier match. Confirm against the assessor "
+                        "parcel map before relying on this result."
                     ),
                 }
 
-    parcels = db.query(Parcel).filter(Parcel.jurisdiction_id == jurisdiction.id).all()
     matched, detail = match_parcel_by_point(parcels, geocode.get("latitude"), geocode.get("longitude"))
     parcel: Parcel | None = matched
     if parcel is not None:

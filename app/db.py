@@ -103,9 +103,30 @@ def _add_missing_columns() -> None:
                 connection.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {column_type}"))
 
 
+_STALE_RESULT_MARKER = "%wilson-unweighted-v2%"
+
+
+def _purge_stale_demo_analyses() -> None:
+    with engine.begin() as connection:
+        for table in ("fact_atoms", "audit_logs", "idempotency_records"):
+            connection.execute(
+                text(
+                    f"DELETE FROM {table} WHERE analysis_id IN "
+                    "(SELECT id FROM analyses WHERE result_json LIKE :marker)"
+                ),
+                {"marker": _STALE_RESULT_MARKER},
+            )
+        connection.execute(
+            text("DELETE FROM analyses WHERE result_json LIKE :marker"),
+            {"marker": _STALE_RESULT_MARKER},
+        )
+        connection.execute(text("DELETE FROM audit_logs WHERE entry_hash IS NULL OR prev_hash IS NULL"))
+
+
 def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     _add_missing_columns()
+    _purge_stale_demo_analyses()
     _write_schema_version()
 
 

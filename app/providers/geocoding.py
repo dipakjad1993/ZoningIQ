@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import math
 import re
 import time
@@ -14,6 +15,7 @@ from app.models import GeocodeCache
 from app.provenance import sha256_text, utcnow
 from app.providers.base import GeocodingProvider
 
+logger = logging.getLogger(__name__)
 _GEO_KEY_HINTS = {
     "state": ("state",),
     "county": ("count",),
@@ -122,10 +124,13 @@ class CensusGeocoder(GeocodingProvider):
                 break
             except Exception as exc:
                 last_error = exc
+                logger.warning("Census geocoder attempt %s failed: %s", attempt + 1, type(exc).__name__)
                 if attempt < 2:
                     time.sleep(math.pow(2, attempt) * 0.25)
         if payload is None:
-            return _error(f"geocoder unavailable after 3 attempts: {type(last_error).__name__}: {last_error}")
+            return _error(
+                f"geocoder unavailable after 3 attempts ({type(last_error).__name__ if last_error else 'unknown'})"
+            )
 
         matches = (payload.get("result") or {}).get("addressMatches") or []
         if not matches:

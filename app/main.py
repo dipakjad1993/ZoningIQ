@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -32,12 +33,15 @@ from app.schemas import AnalysisRequest, AnalysisResult
 from app.security import (
     authenticate,
     issue_api_key,
+    record_audit,
     revoke_api_key,
     security_middleware,
     validate_webhook_url,
 )
 from app.seo import canonical_path, canonical_url, entity_record, json_ld_script, robots_txt, sitemap_xml
-from app.services.analysis import report_html, run, web_html
+from app.services.analysis import AddressMismatchError, report_html, run, web_html
+
+logger = logging.getLogger(__name__)
 
 
 class BatchRequest(BaseModel):
@@ -74,6 +78,10 @@ class KeyIssueRequest(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level.upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
     init_db()
     with SessionLocal() as db:
         if settings.seed_on_startup:
@@ -154,6 +162,7 @@ def scoped(scope: str):
 
 
 admin = scoped("admin")
+reader = scoped("read")
 reviewer = scoped("review")
 keys_manager = scoped("keys")
 job_runner = scoped("jobs")
@@ -257,7 +266,8 @@ def law_changes_page(request: Request, db: Session = Depends(get_db)) -> str:
             "description": "Captured law changes with effective dates and checked_at timestamps.",
             "url": f"{settings.public_base_url.rstrip('/')}/law/changes",
             "dateModified": next((item["checked_at"] for item in rules if item["checked_at"]), None),
-        }
+        },
+        nonce=getattr(request.state, "csp_nonce", ""),
     )
     return render_law_changes(
         changes,
@@ -285,7 +295,12 @@ def _load_result(analysis_id: int, db: Session, request: Request | None = None) 
 
 
 @app.get("/api/timeline/{analysis_id}")
-def parcel_timeline(analysis_id: int, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def parcel_timeline(
+    analysis_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: str = Depends(reader),
+) -> dict[str, Any]:
     result = _load_result(analysis_id, db, request)
     jurisdiction_id = result.code_resolver.jurisdiction_id
     apn = result.request.apn
@@ -415,20 +430,15 @@ def analyze(
                 return AnalysisResult(**stored)
             raise HTTPException(status_code=409, detail="Idempotency key conflicts with a missing record")
 
-    result = run(
-        db,
-        payload,
-        principal=caller,
-        request_id=getattr(request.state, "request_id", None),
-    )
-    if result.code_resolver.geocoding.get("address_mismatch"):
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                "Geocoded address does not match the supplied address: "
-                f"{result.code_resolver.geocoding.get('error')}"
-            ),
+    try:
+        result = run(
+            db,
+            payload,
+            principal=caller,
+            request_id=getattr(request.state, "request_id", None),
         )
+    except AddressMismatchError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     if idempotency_key:
         db.add(
             IdempotencyRecord(
@@ -456,7 +466,15 @@ def _process_batch(job_id: int, requests: list[AnalysisRequest], caller: str) ->
             try:
                 result = run(db, item, principal=caller)
                 ids.append(result.id or 0)
+                record_audit(
+                    db,
+                    "analysis.batch_created",
+                    principal=caller,
+                    detail={"job_id": job_id, "index": index, "score": result.scoring.score},
+                    analysis_id=result.id,
+                )
             except Exception as exc:
+                logger.warning("Batch analysis %s:%s failed: %s", job_id, index, type(exc).__name__)
                 errors.append(f"{index}: analysis could not be completed ({type(exc).__name__})")
         job.analysis_ids = ids
         job.errors_json = errors
@@ -482,7 +500,12 @@ def analyze_batch(
 
 
 @app.get("/api/analyze/batch/{job_id}")
-def batch_status(job_id: int, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+def batch_status(
+    job_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: str = Depends(reader),
+) -> dict[str, Any]:
     from app.security import Principal
 
     job = db.query(BatchJob).filter(BatchJob.id == job_id).first()
@@ -504,12 +527,22 @@ def batch_status(job_id: int, request: Request, db: Session = Depends(get_db)) -
 
 
 @app.get("/api/analysis/{analysis_id}", response_model=AnalysisResult)
-def get_analysis(analysis_id: int, request: Request, db: Session = Depends(get_db)) -> AnalysisResult:
+def get_analysis(
+    analysis_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: str = Depends(reader),
+) -> AnalysisResult:
     return _load_result(analysis_id, db, request)
 
 
 @app.get("/api/report/{analysis_id}", response_class=HTMLResponse)
-def get_report(analysis_id: int, request: Request, db: Session = Depends(get_db)) -> str:
+def get_report(
+    analysis_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _: str = Depends(reader),
+) -> str:
     return report_html(_load_result(analysis_id, db, request), getattr(request.state, "csp_nonce", ""))
 
 
@@ -518,7 +551,7 @@ def get_web_report(slug: str, request: Request, db: Session = Depends(get_db)) -
     tail = slug.rsplit("-", 1)[-1]
     if not tail.isdigit():
         raise HTTPException(status_code=404, detail="Analysis not found")
-    result = _load_result(int(tail), db, request)
+    result = _load_result(int(tail), db, None)
     expected = canonical_path(result).removeprefix("/analysis/")
     if slug != expected:
         return RedirectResponse(url=f"/{expected}", status_code=301)
@@ -704,14 +737,19 @@ def mcp_tools() -> dict[str, Any]:
 def mcp_call(
     tool: str,
     payload: dict[str, Any],
+    request: Request,
     db: Session = Depends(get_db),
     caller: str = Depends(analyzer),
 ) -> dict[str, Any]:
     if tool == "law_freshness":
         return {"rules": freshness_report(db)}
     if tool in {"zone_lookup", "feasibility"}:
-        request = AnalysisRequest(**payload)
-        result = run(db, request, principal=caller)
+        analysis_request = AnalysisRequest(**payload)
+        try:
+            result = run(db, analysis_request, principal=caller)
+        except AddressMismatchError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _audit(request, "mcp.analysis", {"tool": tool, "id": result.id, "score": result.scoring.score})
         if tool == "zone_lookup":
             return result.code_resolver.model_dump()
         return result.model_dump()

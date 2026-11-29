@@ -24,7 +24,7 @@ from app.engines.calibration import report as calibration_report
 from app.engines.report import claim_checks, render_report, render_web_report, variance_brief
 from app.engines.scoring import score
 from app.engines.utils import slugify
-from app.models import Analysis, AuditLog, FactAtom
+from app.models import Analysis, FactAtom
 from app.provenance import dedupe_citations, sha256_text
 from app.schemas import (
     AnalysisRequest,
@@ -33,6 +33,13 @@ from app.schemas import (
     ProvenanceResult,
     ScoringResult,
 )
+
+
+class AddressMismatchError(ValueError):
+    def __init__(self, message: str, geocoding: dict[str, Any]) -> None:
+        super().__init__(message)
+        self.geocoding = geocoding
+
 
 DISCLAIMERS = [
     "ZoningIQ is a research aid, not legal advice and not a substitute for a "
@@ -127,10 +134,12 @@ def _fact_atoms(db: Session, result: AnalysisResult, analysis_id: int) -> None:
                 change.citation.citation_id if change.citation else None,
             )
         )
+    existing = {row.fact_id for row in db.query(FactAtom.fact_id).all()}
     for category, label, value, citation_id in candidates:
         fact_id = "fact_" + sha256_text(f"{category}|{label}|{value}")[:16]
-        if db.query(FactAtom).filter(FactAtom.fact_id == fact_id).first():
+        if fact_id in existing:
             continue
+        existing.add(fact_id)
         db.add(
             FactAtom(
                 fact_id=fact_id,
@@ -165,6 +174,11 @@ def run(
     code, jurisdiction, zone, parcel, _geocode = timed(
         "CodeResolver.resolve", code_resolver.resolve, db, request
     )
+    if code.geocoding.get("address_mismatch"):
+        raise AddressMismatchError(
+            f"Geocoded address does not match the supplied address: {code.geocoding.get('error')}",
+            code.geocoding,
+        )
     uses = timed("UseMatrix.build", use_matrix.build, db, request, jurisdiction, zone)
     geom = timed(
         "Geometry.evaluate",
@@ -239,25 +253,11 @@ def run(
     db.refresh(record)
     result.id = record.id
     _fact_atoms(db, result, record.id)
-    db.add(
-        AuditLog(
-            event="analysis.created",
-            request_id=request_id,
-            principal=principal,
-            analysis_id=record.id,
-            detail_json={
-                "as_of": as_of,
-                "score": result.scoring.score,
-                "citation_count": result.provenance.citation_count,
-            },
-        )
-    )
-    db.commit()
     timing["persistence"] = round((time.perf_counter() - persist_begin) * 1000, 2)
-    timing["total"] = round((time.perf_counter() - started) * 1000, 2)
-    result.timing = timing
     record.result_json = result.model_dump(mode="json")
     db.commit()
+    timing["total"] = round((time.perf_counter() - started) * 1000, 2)
+    result.timing = timing
     return result
 
 

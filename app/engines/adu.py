@@ -226,13 +226,13 @@ def build(
         worst = max([v for v in (side, rear) if v is not None], default=None)
         add(
             "Side/rear setback",
-            "0 ft for in-place conversions and JADUs (Gov. Code § 66314(d)(7))",
+            "0 ft minimum for in-place conversions and JADUs (Gov. Code § 66314(d)(7)); any non-negative setback complies",
             (
                 f"side {side:g} ft, rear {rear:g} ft"
                 if side is not None and rear is not None
                 else "not supplied"
             ),
-            worst is not None and worst <= 0.0,
+            worst is not None and worst >= 0.0,
             cit("setback_ft"),
         )
     else:

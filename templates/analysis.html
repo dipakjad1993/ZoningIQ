@@ -12,7 +12,7 @@
 <meta property="og:title" content="ZoningIQ screening: {{ result.request.intended_use }} in {{ result.code_resolver.jurisdiction or 'unsupported jurisdiction' }}">
 <meta property="og:description" content="Score {{ '%.0f'|format(score) }} of 100. Cited, date-stamped, honest about gaps.">
 <meta name="twitter:card" content="summary">
-<meta name="robots" content="noindex,nofollow,noarchive">
+{% if noindex %}<meta name="robots" content="noindex,nofollow,noarchive">{% else %}<meta name="robots" content="index,follow">{% endif %}
 <script type="application/ld+json">{{ json_ld | safe }}</script>
 <style nonce="{{ nonce }}">
   body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#12203a;background:#f6f8fc;margin:0;line-height:1.5}

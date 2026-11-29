@@ -95,6 +95,6 @@ def match_jurisdiction_by_norm(name_candidates: list[str | None], jurisdictions:
             continue
         for jurisdiction in jurisdictions:
             names = [jurisdiction.name, *jurisdiction.aliases]
-            if any(key == norm(item) or key in norm(item) for item in names):
+            if any(key == norm(item) for item in names):
                 return jurisdiction
     return None

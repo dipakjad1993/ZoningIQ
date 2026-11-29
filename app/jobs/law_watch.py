@@ -3,7 +3,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC
 from typing import Any
 
@@ -11,8 +13,10 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.engines.utils import normalize_use
 from app.law_registry import LAW_RULES, seed_law_freshness
 from app.models import (
+    Jurisdiction,
     LawChangeEvent,
     LawFreshness,
     SourceSnapshot,
@@ -22,6 +26,7 @@ from app.models import (
 )
 from app.provenance import sha256_text, utcnow
 
+logger = logging.getLogger(__name__)
 MAX_SOURCE_CHARS = 2_000_000
 _WHITESPACE = re.compile(r"\s+")
 
@@ -40,6 +45,21 @@ def fetch_source(url: str) -> tuple[str, str, int]:
     response.raise_for_status()
     text = response.text[:MAX_SOURCE_CHARS]
     return sha256_text(text), text, response.status_code
+
+
+def _fetch_all(rules: dict[str, Any]) -> tuple[dict[str, tuple[str, str, int]], dict[str, Exception]]:
+    fetched: dict[str, tuple[str, str, int]] = {}
+    failures: dict[str, Exception] = {}
+    if not rules:
+        return fetched, failures
+    with ThreadPoolExecutor(max_workers=min(8, len(rules))) as pool:
+        futures = {key: pool.submit(fetch_source, rule.url) for key, rule in rules.items()}
+    for key, future in futures.items():
+        try:
+            fetched[key] = future.result()
+        except Exception as exc:
+            failures[key] = exc
+    return fetched, failures
 
 
 def _locate(raw_normalised: str, quote: str) -> tuple[int | None, int | None]:
@@ -71,18 +91,25 @@ def _snapshot(db: Session, url: str, key: str, sha: str, raw: str, status: int) 
 def refresh(db: Session, allow_network: bool = True) -> list[dict[str, Any]]:
     seed_law_freshness(db)
     events: list[dict[str, Any]] = []
+    fetched: dict[str, tuple[str, str, int]] = {}
+    failures: dict[str, Exception] = {}
+    if allow_network:
+        fetched, failures = _fetch_all(LAW_RULES)
     for key, rule in LAW_RULES.items():
         row = db.query(LawFreshness).filter(LawFreshness.rule_key == key).first()
         if row is None:
             continue
         try:
+            if key in failures:
+                raise failures[key]
             raw_normalised: str | None = None
             new_quote: str | None = None
             start: int | None = None
             end: int | None = None
+            old_sha: str | None = None
             status = 200
             if allow_network:
-                new_sha, raw, status = fetch_source(rule.url)
+                new_sha, raw, status = fetched[key]
                 raw_normalised = _normalise(raw)
                 start, end = _locate(raw_normalised, rule.exact_quote)
                 if start is not None and end is not None:
@@ -91,6 +118,7 @@ def refresh(db: Session, allow_network: bool = True) -> list[dict[str, Any]]:
                 if row.raw_sha256 is None:
                     row.raw_sha256 = new_sha
                     row.source_sha256 = new_sha
+                    row.quote_sha256 = sha256_text(rule.exact_quote)
                     row.raw_text = raw_normalised
                     row.quote_start = start
                     row.quote_end = end
@@ -112,9 +140,15 @@ def refresh(db: Session, allow_network: bool = True) -> list[dict[str, Any]]:
                     )
                     continue
                 changed = new_sha != row.raw_sha256
+                old_sha = row.raw_sha256
             else:
                 new_sha = sha256_text(rule.exact_quote)
-                changed = new_sha != (row.raw_sha256 or row.source_sha256)
+                stored_quote_sha = row.quote_sha256 or (
+                    sha256_text(row.quote_exact) if row.quote_exact else None
+                )
+                changed = stored_quote_sha is not None and new_sha != stored_quote_sha
+                old_sha = stored_quote_sha or row.source_sha256
+                new_quote = rule.exact_quote if changed else None
 
             if changed:
                 duplicate = (
@@ -129,7 +163,7 @@ def refresh(db: Session, allow_network: bool = True) -> list[dict[str, Any]]:
                 if duplicate is None:
                     event = LawChangeEvent(
                         rule_key=key,
-                        old_sha256=row.raw_sha256 or row.source_sha256,
+                        old_sha256=old_sha,
                         new_sha256=new_sha,
                         old_quote=row.quote_exact,
                         new_quote=new_quote,
@@ -151,9 +185,9 @@ def refresh(db: Session, allow_network: bool = True) -> list[dict[str, Any]]:
                         )
                     )
                 row.verification = "stale_pending_review"
-                row.raw_sha256 = new_sha
-                row.source_sha256 = new_sha
                 if raw_normalised is not None:
+                    row.raw_sha256 = new_sha
+                    row.source_sha256 = new_sha
                     row.raw_text = raw_normalised
                     row.quote_start = start
                     row.quote_end = end
@@ -166,7 +200,7 @@ def refresh(db: Session, allow_network: bool = True) -> list[dict[str, Any]]:
                         "rule_key": key,
                         "section": row.section,
                         "status": "changed",
-                        "old_sha256": row.raw_sha256,
+                        "old_sha256": old_sha,
                         "new_sha256": new_sha,
                         "quote_located": new_quote is not None,
                     }
@@ -183,8 +217,9 @@ def refresh(db: Session, allow_network: bool = True) -> list[dict[str, Any]]:
             if row.captured_at is None:
                 row.captured_at = row.checked_at
         except Exception as exc:
+            logger.warning("Law freshness check failed for %s: %s", key, type(exc).__name__)
             row.checked_at = utcnow()
-            row.notes = f"Freshness check failed: {type(exc).__name__}: {exc}"
+            row.notes = f"Freshness check failed: {type(exc).__name__}"
             events.append({"rule_key": key, "section": row.section, "status": "fetch_failed"})
     db.commit()
     dispatch_alerts(db, events)
@@ -232,15 +267,23 @@ def resolve_change(
     }
 
 
-def _target_matches(target: Any, key: str) -> bool:
-    rule = LAW_RULES.get(key)
+def _target_matches(db: Session, target: Any, event: dict[str, Any]) -> bool:
+    rule = LAW_RULES.get(event.get("rule_key", ""))
     if rule is None:
-        return True
+        return False
     if target.intended_use:
-        wanted = target.intended_use.strip().lower().replace(" ", "_")
+        wanted = normalize_use(target.intended_use)
         if wanted not in rule.affects_uses:
             return False
-    return True
+    if target.jurisdiction_id:
+        jurisdiction = db.query(Jurisdiction).filter(Jurisdiction.id == target.jurisdiction_id).first()
+        if jurisdiction is None or jurisdiction.state.upper() != "CA":
+            return False
+    event_zone = event.get("zone_code")
+    if target.zone_code and event_zone and target.zone_code.upper() != str(event_zone).upper():
+        return False
+    event_apn = event.get("apn")
+    return not (target.apn and event_apn and target.apn.upper() != str(event_apn).upper())
 
 
 def _sign(payload: dict[str, Any]) -> str:
@@ -258,7 +301,8 @@ def dispatch_alerts(db: Session, events: list[dict[str, Any]]) -> dict[str, Any]
     failures: list[str] = []
     targets = db.query(WatchTarget).all()
     for target in targets:
-        if not _target_matches(target, changed[0]["rule_key"]):
+        matching = [item for item in changed if _target_matches(db, target, item)]
+        if not matching:
             continue
         watchlist = db.query(Watchlist).filter(Watchlist.id == target.watchlist_id).first()
         if watchlist is None or not watchlist.webhook_url:
@@ -278,7 +322,7 @@ def dispatch_alerts(db: Session, events: list[dict[str, Any]]) -> dict[str, Any]
                 "intended_use": target.intended_use,
                 "apn": target.apn,
             },
-            "changes": changed,
+            "changes": matching,
         }
         payload["signature"] = _sign(payload)
         try:

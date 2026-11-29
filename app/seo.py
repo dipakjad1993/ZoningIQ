@@ -39,11 +39,12 @@ def safe_json(value: Any) -> str:
     )
 
 
-def json_ld_script(document: dict[str, Any]) -> str:
-    return f'<script type="application/ld+json">{safe_json(document)}</script>'
+def json_ld_script(document: dict[str, Any], nonce: str = "") -> str:
+    attribute = f' nonce="{nonce}"' if nonce else ""
+    return f'<script type="application/ld+json"{attribute}>{safe_json(document)}</script>'
 
 
-def json_ld(result: AnalysisResult) -> str:
+def json_ld(result: AnalysisResult, nonce: str = "") -> str:
     url = canonical_url(result)
     facts: list[dict[str, Any]] = []
     for citation in result.sources:
@@ -121,9 +122,7 @@ def json_ld(result: AnalysisResult) -> str:
             },
         ],
     }
-    if not settings.enforce_noindex:
-        return json_ld_script(document)
-    return json_ld_script(document)
+    return json_ld_script(document, nonce)
 
 
 def entity_record(jurisdiction: Jurisdiction) -> dict[str, Any]:
@@ -146,11 +145,12 @@ def robots_txt() -> str:
         "User-agent: *",
         "Allow: /",
         "Disallow: /api/",
-        "Disallow: /analysis/",
         "Disallow: /mcp/",
         "Disallow: /law/changes?",
-        f"Sitemap: {base}/sitemap.xml",
     ]
+    if settings.enforce_noindex:
+        lines.append("Disallow: /analysis/")
+    lines.append(f"Sitemap: {base}/sitemap.xml")
     return "\n".join(lines) + "\n"
 
 

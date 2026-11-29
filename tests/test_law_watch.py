@@ -20,7 +20,7 @@ def test_hash_change_downgrades_verification_and_logs_event():
     with SessionLocal() as db:
         row = db.query(LawFreshness).filter(LawFreshness.rule_key == "height").first()
         row.verification = "verified"
-        row.source_sha256 = sha256_text("different captured text")
+        row.quote_sha256 = sha256_text("different captured text")
         db.commit()
         refresh(db, allow_network=False)
         db.refresh(row)
@@ -28,7 +28,7 @@ def test_hash_change_downgrades_verification_and_logs_event():
         assert row.notes and "differed" in row.notes
         events = unresolved_changes(db)
         assert any(item["rule_key"] == "height" for item in events)
-        row.source_sha256 = sha256_text(LAW_RULES["height"].exact_quote)
+        row.quote_sha256 = sha256_text(LAW_RULES["height"].exact_quote)
         db.commit()
 
 

@@ -155,31 +155,54 @@ def revoke_api_key(db: Session, key_id: int) -> bool:
     return True
 
 
+def record_audit(
+    db: Session,
+    event: str,
+    *,
+    principal: str | None = None,
+    request_id: str | None = None,
+    detail: dict[str, Any] | None = None,
+    analysis_id: int | None = None,
+) -> str:
+    previous = db.query(AuditLog).order_by(AuditLog.id.desc()).with_for_update().first()
+    prev_hash = previous.entry_hash if previous and previous.entry_hash else "0" * 64
+    principal_name = principal or "anonymous"
+    at = utcnow_iso()
+    payload = {
+        "event": event,
+        "request_id": request_id,
+        "principal": principal_name,
+        "detail": detail or {},
+        "prev_hash": prev_hash,
+        "at": at,
+    }
+    entry_hash = sha256_text(f"{prev_hash}|{event}|{request_id}|{principal_name}|{at}")
+    db.add(
+        AuditLog(
+            event=event,
+            request_id=request_id,
+            principal=principal_name,
+            analysis_id=analysis_id,
+            detail_json=payload,
+            prev_hash=prev_hash,
+            entry_hash=entry_hash,
+        )
+    )
+    db.flush()
+    return entry_hash
+
+
 def audit(request: Request, event: str, detail: dict[str, Any] | None = None) -> str:
     request_id = getattr(request.state, "request_id", None)
     principal_obj = getattr(request.state, "principal", None)
     principal_name = getattr(principal_obj, "name", principal_obj) or "anonymous"
     with SessionLocal() as db:
-        previous = db.query(AuditLog).order_by(AuditLog.id.desc()).first()
-        prev_hash = previous.entry_hash if previous else "0" * 64
-        payload = {
-            "event": event,
-            "request_id": request_id,
-            "principal": principal_name,
-            "detail": detail or {},
-            "prev_hash": prev_hash,
-            "at": utcnow_iso(),
-        }
-        entry_hash = sha256_text(f"{prev_hash}|{event}|{request_id}|{principal_name}|{payload['at']}")
-        db.add(
-            AuditLog(
-                event=event,
-                request_id=request_id,
-                principal=principal_name,
-                detail_json=payload,
-                prev_hash=prev_hash,
-                entry_hash=entry_hash,
-            )
+        entry_hash = record_audit(
+            db,
+            event,
+            principal=principal_name,
+            request_id=request_id,
+            detail=detail,
         )
         db.commit()
     return entry_hash

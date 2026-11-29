@@ -2,7 +2,7 @@
 
 **Parcel-level zoning and entitlement feasibility — address in, cited answer out.**
 
-![Python](https://img.shields.io/badge/Python-3.11%2B-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.140-009688) ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-orange) ![Tests](https://img.shields.io/badge/tests-79%20passed-brightgreen) ![Quality](https://img.shields.io/badge/ruff-mypy-CI-green) ![License](https://img.shields.io/badge/license-MIT-green) ![Real-time](https://img.shields.io/badge/real--time-NO-red)
+![Python](https://img.shields.io/badge/Python-3.11%2B-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.140-009688) ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-orange) ![Tests](https://img.shields.io/badge/tests-90%20passed-brightgreen) ![Coverage](https://img.shields.io/badge/coverage-87%25-brightgreen) ![Quality](https://img.shields.io/badge/ruff-mypy-clean-green) ![License](https://img.shields.io/badge/license-MIT-green) ![Real-time](https://img.shields.io/badge/real--time-NO-red)
 
 > The highest-value fact about a parcel is not its price — it is what you are **legally allowed to do with it**. ZoningIQ turns that into a fast, cited, date-stamped answer. Every claim carries a source, an effective date, a `checked_at` timestamp and a verification class. When it does not know, it says so.
 
@@ -20,6 +20,8 @@
 - [Security](#security)
 - [Testing](#testing)
 - [Deployment](#deployment)
+- [Configuration](#configuration)
+- [Hardening notes](#hardening-notes)
 - [Known limits](#known-limits)
 - [Research basis](#research-basis)
 - [License](#license)
@@ -113,7 +115,7 @@ The bundled jurisdictions, zones, parcels, permits and precedent cases are **ill
 | California ADU state law | Captured snapshot, verbatim passages | [leginfo](https://leginfo.legislature.ca.gov/); 18 rules with passage + page hashes |
 | AB 956 / SB 1117 | Captured snapshot, effective 2027-01-01 | Chaptered bill text on leginfo |
 | LA short-term rental rules | Captured snapshot, effective 2026-09-28 | LA City Planning Home-Sharing guidelines + LAMC §12.22 A.32 |
-| Local dimensions, uses, parcels, permits, precedent | **Illustrative** | Seeded fixtures; never used in numeric scoring |
+| Local dimensions, uses, parcels, permits, precedent | **Illustrative** | Seeded fixtures. They drive the demonstration scoring (use, geometry and ADU components); illustrative precedent is excluded from numeric scoring and must never be used for a real decision |
 
 Verification classes: `live`, `verified`, `snapshot`, `stale_pending_review`, `illustrative`, `superseded`. Only a human-reviewed, freshly captured passage becomes `verified`. See [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md).
 
@@ -191,12 +193,12 @@ flowchart TD
 ## Security
 
 - **On by default:** `ZONINGIQ_REQUIRE_API_KEY=true`, empty CORS allowlist, `seed_on_startup=false`, scoped keys with expiry and revocation, optional Redis-backed rate limits.
-- **Input:** streamed body-size limits, bounded string fields, idempotency payload hashes, exact/normalized matching instead of substring aliases.
-- **Output:** tenant-scoped reads, no database URL in health, no raw exception strings in batch errors.
+- **Input:** buffered body-size limits, bounded string fields, idempotency payload hashes, exact normalized matching instead of substring aliases.
+- **Output:** tenant-scoped reads for all private routes, no database URL in health, no raw exception strings in any API output. The public `/analysis/{slug}` page is intentionally unscoped and shareable.
 - **Headers:** HSTS, Permissions-Policy, COOP/COEP, referrer policy, nonce-based CSP with no `unsafe-inline`.
-- **Webhooks:** HTTPS on port 443, public-host resolution check, no credentials in URL, HMAC-signed payloads; watch filters respected.
-- **Audit:** SHA-256 hash chain over every audit entry.
-- **Search:** `robots.txt`, `sitemap.xml`, absolute canonicals, 301 canonical redirects, escaped JSON-LD, `noindex` on user-generated analyses; `Dataset` / `WebSite` / `Organization` / `BreadcrumbList` structured data on public pages.
+- **Webhooks:** HTTPS on port 443, public-host resolution check, no credentials in URL, HMAC-signed payloads; jurisdiction, use, zone and APN filters applied per change event.
+- **Audit:** SHA-256 hash chain over every audit entry, written once per event by a single atomic writer.
+- **Search:** `robots.txt`, `sitemap.xml`, absolute canonicals, 301 canonical redirects, escaped nonce-bearing JSON-LD, `noindex` on user-generated analyses; `Dataset` / `WebSite` / `Organization` / `BreadcrumbList` structured data on public pages. `ZONINGIQ_ENFORCE_NOINDEX` controls both the robots directive and the robots.txt rule.
 
 ---
 
@@ -204,14 +206,16 @@ flowchart TD
 
 ```powershell
 python -m pip install -r requirements.txt -r requirements-dev.txt
-python -m pytest -q --dist loadfile
+python -m pytest -q
+python -m pytest -q --cov=app --cov-report=term-missing
 python -m ruff check .
 python -m ruff format --check .
 python -m mypy app
-python -m pytest -q --cov=app --cov-report=term-missing
 ```
 
-**Current state: 79 tests pass; 84% coverage; ruff, format and mypy clean.** Property-based tests cover Wilson bounds and envelope invariants; dedicated tests cover verbatim quotes, the baseline/diff/review cycle, claim grading, fee arithmetic, SSRF rejection, scope enforcement, idempotency mismatch, JSON-LD escaping and geocoder mismatch detection. CI runs Python 3.11/3.12/3.13 with coverage, dependency audit and Bandit.
+`pytest-xdist` is included in the dev requirements; add `-n auto --dist loadfile` locally if you want parallel workers. CI runs the same gates on Python 3.11, 3.12 and 3.13, plus `pip-audit` and `bandit`.
+
+**Current state: 90 tests pass; 87% coverage; ruff, format and mypy clean.** Property-based tests cover Wilson bounds and envelope invariants; dedicated tests cover verbatim quotes, the baseline/diff/review cycle, claim grading, fee arithmetic, SSRF rejection, scope enforcement, idempotency mismatch, JSON-LD escaping, geocoder mismatch detection, the audit hash chain, owner-scoped reads with keys enabled, per-event watch filters and scoring weight renormalisation. CI runs Python 3.11/3.12/3.13 with coverage, dependency audit and Bandit.
 
 ---
 
@@ -221,7 +225,43 @@ python -m pytest -q --cov=app --cov-report=term-missing
 docker compose up --build
 ```
 
-The compose stack runs Postgres 16, Redis 7 and four uvicorn workers. Set `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `WEBHOOK_SIGNING_SECRET`, `BOOTSTRAP_API_KEY` and `PUBLIC_BASE_URL` in your environment. Schema upgrades use Alembic; `init_db()` applies additive, non-destructive column upgrades and never renames databases to `.bak`.
+The compose stack runs Postgres 16, Redis 7 and four uvicorn workers. Set `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `WEBHOOK_SIGNING_SECRET`, `BOOTSTRAP_API_KEY` and `PUBLIC_BASE_URL` in your environment. Schema upgrades use Alembic; `init_db()` applies additive, non-destructive column upgrades, purges stale demo result artifacts and never renames databases to `.bak`.
+
+---
+
+## Configuration
+
+All settings are prefixed `ZONINGIQ_`; copy `.env.example` to `.env` and replace every `CHANGE_ME` value.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ZONINGIQ_DATABASE_URL` | bundled SQLite file | SQLAlchemy URL; use Postgres in production |
+| `ZONINGIQ_REQUIRE_API_KEY` | `true` | Require scoped keys on all private routes |
+| `ZONINGIQ_BOOTSTRAP_API_KEY` | unset | Creates the initial all-scope admin key once |
+| `ZONINGIQ_GEOCODE_ENABLED` | `true` | Live US Census geocoding |
+| `ZONINGIQ_GEOCODE_CACHE_TTL_S` | `86400` | Geocode cache lifetime |
+| `ZONINGIQ_RATE_LIMIT_PER_MINUTE` | `60` | Default request budget |
+| `ZONINGIQ_MAX_REQUEST_BYTES` | `1000000` | Request body cap |
+| `ZONINGIQ_LAW_FRESHNESS_MAX_AGE_DAYS` | `30` | Staleness threshold for captured statutes |
+| `ZONINGIQ_PUBLIC_BASE_URL` | `http://localhost:8000` | Canonical and sitemap base URL |
+| `ZONINGIQ_WEBHOOK_SIGNING_SECRET` | `change-me-in-production` | HMAC secret for watch alerts |
+| `ZONINGIQ_REDIS_URL` | unset | Shared rate-limit backend |
+| `ZONINGIQ_ENFORCE_NOINDEX` | `true` | Noindex meta + robots.txt rule for web reports |
+| `ZONINGIQ_LOG_LEVEL` | `INFO` | Application logging level |
+| `ZONINGIQ_CORS_ORIGINS` | empty | Comma-separated allowed origins |
+| `ZONINGIQ_SEED_ON_STARTUP` | `false` | Load illustrative fixtures only when explicitly enabled |
+
+---
+
+## Hardening notes
+
+- **Fail closed before writing.** Address mismatches return 422 before any analysis, fact atom or audit row is committed.
+- **One audit event, one hash chain.** `record_audit` is the single atomic writer; every path (analyze, batch, MCP, law refresh) uses it, with `prev_hash` and `entry_hash` on every row.
+- **Access control that holds in production.** Private read routes require the `read` scope; `/analysis/{slug}` is deliberately public and shareable.
+- **Law freshness without false positives.** Page hashes and passage hashes are tracked separately, so an offline refresh after a network baseline no longer marks every rule stale. `old_sha256` is captured before row mutation.
+- **Precise matching and filtering.** Jurisdiction and parcel joins use exact normalized identifiers; webhook watch targets apply use, jurisdiction, zone and APN filters per change event.
+- **Structured data that renders.** JSON-LD carries the CSP nonce, `ZONINGIQ_ENFORCE_NOINDEX` controls both meta and robots directives, and canonical URLs no longer conflict with crawler rules.
+- **Operable at load.** Fact atoms are written in one pass, law fetches run concurrently, raw exception strings never reach API responses, and every module logs through standard `logging`.
 
 ---
 

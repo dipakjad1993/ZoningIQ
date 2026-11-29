@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     audit_retention_days: int = 365
     pii_retention_days: int = 730
     enforce_noindex: bool = True
+    log_level: str = "INFO"
     model_config = SettingsConfigDict(env_prefix="ZONINGIQ_", env_file=str(ROOT / ".env"), extra="ignore")
 
     @property
