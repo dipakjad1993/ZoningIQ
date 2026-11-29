@@ -164,11 +164,12 @@ def dedupe_citations(citations: Iterable[Citation]) -> list[Citation]:
     for members in groups.values():
         winner = _best(members)
         losers = [c for c in members if c.citation_id != winner.citation_id]
-        if losers and winner.citation_id:
-            winner.superseded_by = winner.citation_id
-            winner.freshness_note = (
-                f"{len(losers)} duplicate citation(s) superseded by higher verification or newer checked_at."
-            )
+        for loser in losers:
+            loser.verification = "superseded"
+            if winner.citation_id:
+                loser.superseded_by = winner.citation_id
+        if losers:
+            winner.freshness_note = f"{len(losers)} lower-ranked duplicate(s) marked superseded."
         output.append(winner)
     return output
 
@@ -178,7 +179,7 @@ def verification_quality(
 ) -> tuple[float, list[Citation]]:
     selected = [c for c in citations if roles is None or c.role in roles]
     if not selected:
-        return 0.25, []
+        return 0.0, []
     weighted = sum(
         VERIFICATION_SCORE.get(c.verification, 0.25) * ROLE_WEIGHT.get(c.role, 0.2) for c in selected
     )

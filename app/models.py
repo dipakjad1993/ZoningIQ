@@ -212,6 +212,7 @@ class Analysis(Base, TimestampMixin):
     confidence_high: Mapped[float | None] = mapped_column(Float)
     as_of: Mapped[str | None] = mapped_column(String(10))
     created_by: Mapped[str | None] = mapped_column(String(120), index=True)
+    owner_key_id: Mapped[int | None] = mapped_column(Integer, index=True)
 
 
 class SourceSnapshot(Base, TimestampMixin):
@@ -238,9 +239,17 @@ class LawFreshness(Base, TimestampMixin):
     effective_date_precision: Mapped[str] = mapped_column(String(12), default="unknown", nullable=False)
     quote_exact: Mapped[str | None] = mapped_column(Text)
     source_sha256: Mapped[str | None] = mapped_column(String(64))
+    quote_sha256: Mapped[str | None] = mapped_column(String(64), index=True)
+    raw_sha256: Mapped[str | None] = mapped_column(String(64), index=True)
+    raw_text: Mapped[str | None] = mapped_column(Text)
+    quote_start: Mapped[int | None] = mapped_column(Integer)
+    quote_end: Mapped[int | None] = mapped_column(Integer)
     verification: Mapped[str] = mapped_column(String(28), default="snapshot", nullable=False)
     captured_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewed_by: Mapped[str | None] = mapped_column(String(120))
+    review_decision: Mapped[str | None] = mapped_column(String(48))
     bill: Mapped[str | None] = mapped_column(String(40))
     chapter: Mapped[str | None] = mapped_column(String(80))
     notes: Mapped[str | None] = mapped_column(Text)
@@ -253,6 +262,8 @@ class LawChangeEvent(Base, TimestampMixin):
     rule_key: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
     old_sha256: Mapped[str | None] = mapped_column(String(64))
     new_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    old_quote: Mapped[str | None] = mapped_column(Text)
+    new_quote: Mapped[str | None] = mapped_column(Text)
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     resolved: Mapped[int] = mapped_column(Integer, default=0)
     notes: Mapped[str | None] = mapped_column(Text)
@@ -267,6 +278,8 @@ class ApiKey(Base, TimestampMixin):
     active: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     rate_limit_per_minute: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
     scopes: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class IdempotencyRecord(Base, TimestampMixin):
@@ -276,6 +289,7 @@ class IdempotencyRecord(Base, TimestampMixin):
     key: Mapped[str] = mapped_column(String(160), nullable=False, unique=True, index=True)
     analysis_id: Mapped[int] = mapped_column(Integer, nullable=False)
     request_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    principal: Mapped[str | None] = mapped_column(String(120), index=True)
 
 
 class GeocodeCache(Base, TimestampMixin):
@@ -296,6 +310,8 @@ class AuditLog(Base, TimestampMixin):
     principal: Mapped[str | None] = mapped_column(String(120))
     analysis_id: Mapped[int | None] = mapped_column(Integer, index=True)
     detail_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    prev_hash: Mapped[str | None] = mapped_column(String(64))
+    entry_hash: Mapped[str | None] = mapped_column(String(64), index=True)
 
 
 class VerificationQueue(Base, TimestampMixin):
@@ -305,6 +321,8 @@ class VerificationQueue(Base, TimestampMixin):
     analysis_id: Mapped[int | None] = mapped_column(Integer, index=True)
     jurisdiction_id: Mapped[int | None] = mapped_column(Integer, index=True)
     zone_code: Mapped[str | None] = mapped_column(String(40))
+    rule_key: Mapped[str | None] = mapped_column(String(80), index=True)
+    law_change_event_id: Mapped[int | None] = mapped_column(Integer, index=True)
     status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False, index=True)
     reviewer: Mapped[str | None] = mapped_column(String(120))
     decision: Mapped[str | None] = mapped_column(String(48))

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zoningiq"
-version = "2.0.0"
+version = "2.1.0"
 description = "Parcel-level zoning and entitlement feasibility with captured provenance"
 requires-python = ">=3.11"
 dynamic = ["dependencies"]
@@ -17,11 +17,13 @@ include = ["app*"]
 
 [project.optional-dependencies]
 dev = [
-    "ruff>=0.6",
-    "mypy>=1.11",
-    "hypothesis>=6.100",
+    "ruff>=0.13",
+    "mypy>=1.18",
+    "hypothesis>=6.140",
+    "pytest>=9.1",
     "pytest-xdist>=3.6",
-    "pre-commit>=3.8",
+    "pytest-cov>=7.0",
+    "pre-commit>=4.3",
 ]
 
 [tool.ruff]

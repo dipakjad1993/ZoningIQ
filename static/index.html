@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZoningIQ - what can I actually build here?</title>
+<meta name="description" content="Parcel-level zoning and entitlement feasibility. Address in, cited answer out: permitted uses, setbacks, FAR, ADU eligibility, fees and code changes with effective dates and verification classes.">
+<link rel="canonical" href="/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="ZoningIQ - what can I actually build here?">
+<meta property="og:description" content="Address in. Cited answer out. Captured snapshots, never real-time.">
+<meta name="twitter:card" content="summary">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
@@ -125,16 +131,16 @@
         <button type="button" id="demo-btn" class="ghost">Load demo</button>
       </div>
     </form>
-    <div id="error" class="error" hidden></div>
+    <div id="error" class="error" role="alert" aria-live="assertive" hidden></div>
   </section>
 
   <section id="progress" class="card" hidden>
     <div class="progress-head">
       <div><span class="eyebrow">Analysis running</span> <strong id="elapsed">0.00s</strong></div>
-      <div class="muted" id="progress-status">Starting request...</div>
+      <div class="muted" id="progress-status" aria-live="polite">Starting request...</div>
     </div>
-    <div class="progressbar"><div id="progress-fill"></div></div>
-    <div class="muted">Client-side stage indicator. Exact per-function timings are shown in the Backend tab when the analysis completes.</div>
+    <div class="progressbar" role="progressbar" aria-label="Analysis progress"><div id="progress-fill"></div></div>
+    <div class="muted">Waiting on the server. Per-function timings below are measured during the request and shown after completion.</div>
     <ol id="stage-list" class="stages"></ol>
   </section>
 
@@ -146,11 +152,11 @@
         <div id="score-label" class="muted"></div>
       </div>
       <div class="bandbox">
-        <div class="eyebrow">Confidence band</div>
+        <div class="eyebrow">Screening band (not a probability)</div>
         <div id="band" class="band"></div>
         <div id="parcel-line" class="muted"></div>
         <div class="report-links">
-          <a id="report-link" href="#" target="_blank">One-page sheet</a>
+          <a id="report-link" href="#" target="_blank" rel="noopener noreferrer">One-page sheet</a>
           <button id="print-btn" class="ghost small-btn">Print / save PDF</button>
         </div>
       </div>
@@ -158,16 +164,16 @@
     <div class="callout"><strong>Total backend time:</strong> <span id="total-time">--</span> <span class="muted" id="client-time"></span></div>
     <div id="gaps" class="callout warn" hidden></div>
     <div id="envelope" class="callout"></div>
-    <nav class="tabs" id="tabs">
-      <button data-tab="use" class="active">Use matrix</button>
-      <button data-tab="geometry">Geometry</button>
-      <button data-tab="adu">ADU / eligibility</button>
-      <button data-tab="precedent">Precedent</button>
-      <button data-tab="permits">Permits</button>
-      <button data-tab="changes">Code watch</button>
-      <button data-tab="claims">Claim check</button>
-      <button data-tab="sources">Sources</button>
-      <button data-tab="backend">Backend</button>
+    <nav class="tabs" id="tabs" role="tablist" aria-label="Analysis sections">
+      <button data-tab="use" class="active" role="tab" aria-selected="true" aria-controls="panel-use" id="tab-use">Use matrix</button>
+      <button data-tab="geometry" role="tab" aria-selected="false" aria-controls="panel-geometry" id="tab-geometry">Geometry</button>
+      <button data-tab="adu" role="tab" aria-selected="false" aria-controls="panel-adu" id="tab-adu">ADU / eligibility</button>
+      <button data-tab="precedent" role="tab" aria-selected="false" aria-controls="panel-precedent" id="tab-precedent">Precedent</button>
+      <button data-tab="permits" role="tab" aria-selected="false" aria-controls="panel-permits" id="tab-permits">Permits</button>
+      <button data-tab="changes" role="tab" aria-selected="false" aria-controls="panel-changes" id="tab-changes">Code watch</button>
+      <button data-tab="claims" role="tab" aria-selected="false" aria-controls="panel-claims" id="tab-claims">Claim check</button>
+      <button data-tab="sources" role="tab" aria-selected="false" aria-controls="panel-sources" id="tab-sources">Sources</button>
+      <button data-tab="backend" role="tab" aria-selected="false" aria-controls="panel-backend" id="tab-backend">Backend</button>
     </nav>
     <div id="panels"></div>
     <details class="disclaimers"><summary>Verification &amp; disclaimers</summary><ul id="disclaimers"></ul></details>

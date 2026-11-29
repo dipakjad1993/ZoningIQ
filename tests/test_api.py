@@ -47,7 +47,12 @@ def test_analyze_end_to_end():
     body = response.json()
     assert body["code_resolver"]["zone_code"] == "R1"
     assert 0 <= body["scoring"]["score"] <= 100
-    assert body["precedent"]["sample_size"] == 12
+    assert body["precedent"]["sample_size"] == 0
+    assert any(
+        check["assessment"].startswith("Contradicted")
+        for check in body["claim_checks"]
+        if "short-term" in check["claim"]
+    )
     assert any(c["verification"] == "snapshot" for c in body["sources"])
     assert any(c["checked_at"] for c in body["sources"])
     assert body["provenance"]["citation_count"] > 0

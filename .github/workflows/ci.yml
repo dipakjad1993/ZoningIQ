@@ -5,26 +5,58 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python-version }}
           cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python -m pip install -r requirements.txt -r requirements-dev.txt
+          python -m pip install -e .
       - name: Lint
         run: python -m ruff check .
       - name: Format check
         run: python -m ruff format --check .
       - name: Typecheck
         run: python -m mypy app
-      - name: Tests
-        run: python -m pytest -q --dist loadfile
-      - name: Law freshness data gate
-        run: python -m pytest tests/test_provenance.py tests/test_law_watch.py -q
+      - name: Tests with coverage
+        run: python -m pytest -q --dist loadfile --cov=app --cov-report=term-missing --cov-fail-under=55
+      - name: Structured data validation
+        run: python -m pytest -q tests/test_security_seo.py::test_web_report_has_canonical_and_json_ld
+
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install
+        run: python -m pip install --upgrade pip -r requirements.txt -r requirements-dev.txt
+      - name: Dependency audit
+        run: python -m pip_audit --disable-pip-version-check
+      - name: Static application security test
+        run: python -m bandit -q -r app -x app/data/seed.py

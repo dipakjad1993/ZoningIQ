@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from typing import Any
+
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from app.config import ROOT
+from app.engines.short_term_rental import assess_claim
 from app.schemas import AnalysisResult
 from app.seo import json_ld
 
@@ -12,16 +15,18 @@ env = Environment(
 )
 
 
-def render_report(result: AnalysisResult) -> str:
+def render_report(result: AnalysisResult, nonce: str = "") -> str:
     template = env.get_template("report.html")
     return template.render(
         result=result,
         generated_at=result.generated_at,
         score=result.scoring.score,
+        nonce=nonce,
+        noindex=True,
     )
 
 
-def render_web_report(result: AnalysisResult, canonical_url: str) -> str:
+def render_web_report(result: AnalysisResult, canonical_url: str, nonce: str = "") -> str:
     template = env.get_template("analysis.html")
     return template.render(
         result=result,
@@ -29,12 +34,26 @@ def render_web_report(result: AnalysisResult, canonical_url: str) -> str:
         score=result.scoring.score,
         canonical_url=canonical_url,
         json_ld=json_ld(result),
+        nonce=nonce,
+        noindex=True,
     )
 
 
-def render_law_changes(changes: list[dict], rules: list[dict], structured_data: str) -> str:
+def render_law_changes(
+    changes: list[dict],
+    rules: list[dict],
+    structured_data: str,
+    nonce: str = "",
+    canonical_url: str = "/law/changes",
+) -> str:
     template = env.get_template("law_changes.html")
-    return template.render(changes=changes, rules=rules, json_ld=structured_data)
+    return template.render(
+        changes=changes,
+        rules=rules,
+        json_ld=structured_data,
+        nonce=nonce,
+        canonical_url=canonical_url,
+    )
 
 
 def variance_brief(result: AnalysisResult) -> str:
@@ -47,6 +66,14 @@ def variance_brief(result: AnalysisResult) -> str:
             + ". The argument must be grounded in the district's findings language "
             "and in how comparable parcels were treated."
         )
+    elif any(c.verdict == "unknown" for c in result.geometry.checks):
+        parts.append(
+            "Dimensional feasibility could not be determined because required "
+            "measurements or district standards are missing; do not interpret this "
+            "as an absence of variance risk."
+        )
+    elif not result.geometry.checks:
+        parts.append("No dimensional checks were run; variance risk is unknown.")
     else:
         parts.append(
             "No dimensional variance is indicated by the supplied scope against the "
@@ -82,39 +109,121 @@ def variance_brief(result: AnalysisResult) -> str:
     return " ".join(parts)
 
 
+_PRIORITY = {
+    "Contradicted as stated": 5,
+    "Contradicted": 5,
+    "Cannot verify": 4,
+    "Supported with conditions": 3,
+    "Check against envelope": 2,
+    "Check against precedent": 2,
+    "Check against fee basis": 2,
+}
+
+
+def _first_citation_id(citations: list[Any]) -> str:
+    for citation in citations:
+        if citation.citation_id:
+            return citation.citation_id
+    return ""
+
+
 def claim_checks(result: AnalysisResult) -> list[dict[str, str]]:
     claims = [item.strip() for item in (result.request.agent_claims or "").splitlines() if item.strip()]
     output: list[dict[str, str]] = []
-    envelope = result.buildable_envelope_summary
-    status = result.use_matrix.intended_use_status
     for claim in claims:
         lower = claim.lower()
-        citation_id: str | None = None
-        if "adu" in lower and status == "prohibited":
-            assessment, evidence = "Contradicted", "Use matrix lists this use as prohibited."
-        elif "adu" in lower and status == "permitted":
-            assessment, evidence = (
-                "Supported in principle",
-                "Use matrix lists this use as permitted; dimensional limits still apply.",
+        findings: list[tuple[str, str, str]] = []
+
+        mentions_adu = any(phrase in lower for phrase in ("adu", "accessory dwelling", "jadu", "granny flat"))
+        if mentions_adu:
+            status = result.use_matrix.intended_use_status
+            triggered = [
+                item["label"]
+                for item in result.adu.application_killers
+                if item.get("assessment") == "triggered"
+            ]
+            if status == "prohibited":
+                findings.append(
+                    ("Contradicted", "The intended use is prohibited in the loaded use matrix.", "")
+                )
+            elif result.adu.eligible is False:
+                findings.append(
+                    (
+                        "Contradicted as stated",
+                        "The ADU analysis failed: " + (", ".join(triggered) or "a state-law ceiling"),
+                        _first_citation_id(result.adu.citations),
+                    )
+                )
+            elif result.adu.eligible is None:
+                findings.append(
+                    (
+                        "Cannot verify",
+                        "No proposed scope was supplied, so size and setback limits were not tested.",
+                        _first_citation_id(result.adu.citations),
+                    )
+                )
+            else:
+                local_illustrative = any(
+                    citation.verification == "illustrative" for citation in result.adu.citations
+                )
+                suffix = (
+                    " Local standards in this dataset are illustrative; confirm the adopted "
+                    "ordinance before relying on this."
+                    if local_illustrative
+                    else ""
+                )
+                findings.append(
+                    (
+                        "Supported with conditions",
+                        "State-law floors and ceilings are satisfied by the supplied scope." + suffix,
+                        _first_citation_id(result.adu.citations),
+                    )
+                )
+
+        str_finding = assess_claim(result.short_term_rental, claim)
+        if str_finding:
+            findings.append(
+                (
+                    str_finding[0],
+                    str_finding[1],
+                    _first_citation_id(result.short_term_rental.citations),
+                )
             )
-        elif any(word in lower for word in ("setback", "coverage", "far", "height")):
-            assessment, evidence = "Check against envelope", envelope
-        elif any(word in lower for word in ("variance", "entitlement", "approval")):
-            assessment, evidence = "Check against precedent", result.precedent.brief
-        elif any(word in lower for word in ("fee", "impact")):
-            assessment, evidence = "Check against fee basis", result.fees.note
-        else:
-            assessment, evidence = "Requires source review", "No automated rule matched this claim."
-        for source in result.sources:
-            if source.role in {"statute", "ordinance"} and source.effective_date:
-                citation_id = source.citation_id
-                break
+
+        if any(word in lower for word in ("setback", "coverage", "far", "height")):
+            findings.append(
+                (
+                    "Check against envelope",
+                    result.buildable_envelope_summary,
+                    _first_citation_id(result.geometry.citations),
+                )
+            )
+        if any(word in lower for word in ("variance", "entitlement", "approval")):
+            findings.append(
+                (
+                    "Check against precedent",
+                    result.precedent.brief,
+                    _first_citation_id(result.precedent.citations),
+                )
+            )
+        if any(word in lower for word in ("fee", "impact")):
+            findings.append(
+                (
+                    "Check against fee basis",
+                    result.fees.note or result.fees.method,
+                    _first_citation_id(result.fees.citations),
+                )
+            )
+
+        if not findings:
+            findings.append(("Cannot verify", "No automated rule matched this claim.", ""))
+        worst = max(findings, key=lambda item: _PRIORITY.get(item[0], 1))
         output.append(
             {
                 "claim": claim,
-                "assessment": assessment,
-                "evidence": evidence,
-                "citation_id": citation_id or "",
+                "assessment": worst[0],
+                "evidence": " ".join(item[1] for item in findings if item[1]).strip(),
+                "citation_id": worst[2] or next((item[2] for item in findings if item[2]), ""),
             }
         )
     return output

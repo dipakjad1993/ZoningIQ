@@ -1,19 +1,46 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from typing import Any
+
+from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.engines.utils import slugify
+from app.models import Jurisdiction, OrdinanceChange
 from app.schemas import AnalysisResult
 
 
-def canonical_url(result: AnalysisResult) -> str:
+def site_root() -> str:
+    return settings.public_base_url.rstrip("/")
+
+
+def canonical_path(result: AnalysisResult) -> str:
     code = result.code_resolver
     jurisdiction = slugify(code.jurisdiction or "unknown")
     zone = slugify(code.zone_code or "unknown")
     use = slugify(result.request.intended_use)
     return f"/analysis/{jurisdiction}-{zone}-{use}-{result.id}"
+
+
+def canonical_url(result: AnalysisResult) -> str:
+    return f"{site_root()}{canonical_path(result)}"
+
+
+def safe_json(value: Any) -> str:
+    return (
+        json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def json_ld_script(document: dict[str, Any]) -> str:
+    return f'<script type="application/ld+json">{safe_json(document)}</script>'
 
 
 def json_ld(result: AnalysisResult) -> str:
@@ -25,6 +52,7 @@ def json_ld(result: AnalysisResult) -> str:
         facts.append(
             {
                 "@type": "DefinedTerm",
+                "@id": f"{url}#fact-{citation.citation_id}",
                 "name": citation.label,
                 "description": (
                     f"{citation.section}; effective {citation.effective_date or 'unknown'}; "
@@ -47,49 +75,62 @@ def json_ld(result: AnalysisResult) -> str:
             {
                 "@type": "Dataset",
                 "@id": f"{url}#dataset",
-                "name": f"ZoningIQ feasibility analysis {result.id}",
+                "name": f"ZoningIQ screening analysis {result.id}",
                 "description": result.buildable_envelope_summary,
+                "url": url,
                 "dateModified": result.generated_at,
-                "license": "https://opensource.org/licenses/MIT",
                 "variableMeasured": facts[:40],
+                "isAccessibleForFree": True,
             },
             {
-                "@type": "FAQPage",
-                "@id": f"{url}#faq",
-                "mainEntity": [
+                "@type": "WebSite",
+                "@id": f"{site_root()}#website",
+                "name": settings.app_name,
+                "url": site_root(),
+                "publisher": {"@id": f"{site_root()}#organization"},
+            },
+            {
+                "@type": "Organization",
+                "@id": f"{site_root()}#organization",
+                "name": settings.app_name,
+                "url": site_root(),
+            },
+            {
+                "@type": "BreadcrumbList",
+                "@id": f"{url}#breadcrumb",
+                "itemListElement": [
                     {
-                        "@type": "Question",
-                        "name": "Can I build this on this parcel?",
-                        "acceptedAnswer": {
-                            "@type": "Answer",
-                            "text": result.variance_risk_brief,
-                        },
+                        "@type": "ListItem",
+                        "position": 1,
+                        "name": "Home",
+                        "item": site_root(),
                     },
                     {
-                        "@type": "Question",
-                        "name": "What is the confidence in this answer?",
-                        "acceptedAnswer": {
-                            "@type": "Answer",
-                            "text": (
-                                f"Heuristic score {result.scoring.score:.0f} of 100, "
-                                f"band {result.scoring.band_low:.0f} to "
-                                f"{result.scoring.band_high:.0f}. "
-                                f"{result.scoring.band_kind}."
-                            ),
-                        },
+                        "@type": "ListItem",
+                        "position": 2,
+                        "name": result.code_resolver.jurisdiction or "Jurisdiction",
+                        "item": f"{site_root()}/api/jurisdictions",
+                    },
+                    {
+                        "@type": "ListItem",
+                        "position": 3,
+                        "name": f"Analysis {result.id}",
+                        "item": url,
                     },
                 ],
             },
         ],
     }
-    return json.dumps(document, ensure_ascii=False)
+    if not settings.enforce_noindex:
+        return json_ld_script(document)
+    return json_ld_script(document)
 
 
-def entity_record(jurisdiction: Any) -> dict[str, Any]:
+def entity_record(jurisdiction: Jurisdiction) -> dict[str, Any]:
     return {
+        "@type": "AdministrativeArea",
         "name": jurisdiction.name,
         "slug": jurisdiction.slug,
-        "@type": "AdministrativeArea",
         "sameAs": jurisdiction.same_as_url,
         "state": jurisdiction.state,
         "codeEffectiveDate": (
@@ -99,5 +140,36 @@ def entity_record(jurisdiction: Any) -> dict[str, Any]:
     }
 
 
-def site_root() -> str:
-    return getattr(settings, "public_base_url", "")
+def robots_txt() -> str:
+    base = site_root()
+    lines = [
+        "User-agent: *",
+        "Allow: /",
+        "Disallow: /api/",
+        "Disallow: /analysis/",
+        "Disallow: /mcp/",
+        "Disallow: /law/changes?",
+        f"Sitemap: {base}/sitemap.xml",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def sitemap_xml(db: Session) -> str:
+    today = date.today().isoformat()
+    entries: list[tuple[str, str, str]] = [
+        (f"{site_root()}/", today, "daily"),
+        (f"{site_root()}/law/changes", today, "weekly"),
+    ]
+    jurisdictions = db.query(Jurisdiction).order_by(Jurisdiction.slug).all()
+    for row in jurisdictions:
+        checked = row.checked_at.date().isoformat() if row.checked_at else today
+        entries.append((f"{site_root()}/api/jurisdictions/{row.slug}", checked, "weekly"))
+    changes = db.query(OrdinanceChange).order_by(OrdinanceChange.changed_on.desc()).limit(50).all()
+    for change in changes:
+        checked = change.checked_at.date().isoformat() if change.checked_at else today
+        entries.append((f"{site_root()}/law/changes#{change.id}", checked, "weekly"))
+    body = "".join(
+        f"  <url><loc>{loc}</loc><lastmod>{lastmod}</lastmod><changefreq>{freq}</changefreq></url>"
+        for loc, lastmod, freq in entries
+    )
+    return f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n{body}\n</urlset>\n'

@@ -68,6 +68,9 @@ class ScopeInput(BaseModel):
     num_detached_adus: int = Field(default=1, ge=0)
     num_converted_adus: int = Field(default=0, ge=0)
     num_jadus: int = Field(default=0, ge=0)
+    bedrooms: int | None = Field(default=None, ge=0)
+    prevailing_front_setback_ft: float | None = Field(default=None, ge=0)
+    impact_fee_per_primary_sf: float | None = Field(default=None, ge=0)
     impact_fee_per_sf: float | None = Field(default=None, ge=0)
     proposed_structure: Literal[
         "detached_adu",
@@ -281,6 +284,22 @@ class OverlayResult(BaseModel):
     citations: list[Citation] = Field(default_factory=list)
 
 
+class StrRule(BaseModel):
+    requirement: str
+    detail: str
+    source_url: str | None = None
+    verification: Verification = "snapshot"
+    effective_date: str | None = None
+
+
+class StrResult(BaseModel):
+    jurisdiction: str | None = None
+    status: Literal["permitted", "conditional", "prohibited", "unknown"] = "unknown"
+    note: str = ""
+    rules: list[StrRule] = Field(default_factory=list)
+    citations: list[Citation] = Field(default_factory=list)
+
+
 class FeeResult(BaseModel):
     total_estimated_fees: float | None = None
     exempt_sf: float = 0.0
@@ -329,7 +348,7 @@ class AnalysisResult(BaseModel):
     id: int | None = None
     generated_at: str = Field(default_factory=utcnow_iso)
     as_of: str = ""
-    version: str = "2.0.0"
+    version: str = "2.1.0"
     request: AnalysisRequest
     code_resolver: CodeResolverResult
     use_matrix: UseMatrixResult
@@ -342,6 +361,7 @@ class AnalysisResult(BaseModel):
     overlays: OverlayResult = Field(default_factory=OverlayResult)
     fees: FeeResult = Field(default_factory=FeeResult)
     adu_combinations: AdUCombinationResult = Field(default_factory=AdUCombinationResult)
+    short_term_rental: StrResult = Field(default_factory=StrResult)
     calibration: CalibrationResult = Field(default_factory=CalibrationResult)
     provenance: ProvenanceResult = Field(default_factory=ProvenanceResult)
     timing: dict[str, float] = Field(default_factory=dict)

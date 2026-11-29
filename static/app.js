@@ -59,38 +59,36 @@ function startProgress() {
     `<li data-stage="${i}"><span class="stage-name">${esc(name)}</span><span class="muted"> — ${esc(detail)}</span><span class="stage-state">queued</span></li>`
   ).join('');
   const started = performance.now();
-  let active = -1;
   elapsedEl.textContent = '0.00s';
-  statusEl.textContent = 'Sending request to /api/analyze ...';
-  fillEl.style.width = '2%';
+  statusEl.textContent = 'Waiting for the server. Backend stage timings appear after completion.';
+  fillEl.style.width = '12%';
+  fillEl.classList.add('indeterminate');
   timerHandle = setInterval(() => {
     elapsedEl.textContent = ((performance.now() - started) / 1000).toFixed(2) + 's';
   }, 50);
-  stageHandle = setInterval(() => {
-    active = Math.min(active + 1, STAGES.length - 1);
-    const nodes = stageList.querySelectorAll('li');
-    nodes.forEach((node, i) => {
-      const state = node.querySelector('.stage-state');
-      if (i < active) { node.className = 'done'; state.textContent = 'done'; }
-      else if (i === active) { node.className = 'active'; state.textContent = 'running...'; }
-    });
-    statusEl.textContent = `${STAGES[active][0]} — ${STAGES[active][1]}`;
-    fillEl.style.width = Math.round(((active + 1) / STAGES.length) * 92) + '%';
-  }, 140);
   return started;
 }
 
-function stopProgress(started, ok) {
+function stopProgress(started, ok, timing) {
   if (timerHandle) clearInterval(timerHandle);
   if (stageHandle) clearInterval(stageHandle);
   timerHandle = stageHandle = null;
   const elapsed = (performance.now() - started) / 1000;
-  stageList.querySelectorAll('li').forEach(node => {
-    node.className = ok ? 'done' : 'failed';
-    node.querySelector('.stage-state').textContent = ok ? 'done' : 'stopped';
+  fillEl.classList.remove('indeterminate');
+  stageList.querySelectorAll('li').forEach((node, i) => {
+    const name = STAGES[i][0];
+    const ms = timing && typeof timing[name] === 'number' ? timing[name] : null;
+    const persisted = name === 'persistence' && timing && typeof timing.persistence === 'number';
+    const measured = ms !== null || persisted;
+    node.className = ok ? (measured ? 'done' : 'queued') : 'failed';
+    node.querySelector('.stage-state').textContent = ok
+      ? (measured ? `${ms === null ? timing.persistence : ms} ms` : 'not run')
+      : 'stopped';
   });
   fillEl.style.width = '100%';
-  statusEl.textContent = ok ? `Completed in ${elapsed.toFixed(2)}s (wall clock)` : 'Failed';
+  statusEl.textContent = ok
+    ? `Completed in ${elapsed.toFixed(2)}s (wall clock). Stage timings are measured server-side.`
+    : 'Failed';
   elapsedEl.textContent = `${elapsed.toFixed(2)}s`;
   return elapsed;
 }
@@ -107,15 +105,29 @@ form.addEventListener('submit', async (event) => {
   const scope = {};
   for (const key of scopeFields) {
     if (Object.prototype.hasOwnProperty.call(payload, key)) {
-      scope[key] = numberFields.includes(key) ? Number(payload[key]) : payload[key];
+      if (numberFields.includes(key)) {
+        const parsed = Number(payload[key]);
+        if (!Number.isFinite(parsed)) throw new Error(`${key} must be a number`);
+        scope[key] = parsed;
+      } else {
+        scope[key] = payload[key];
+      }
       delete payload[key];
     }
   }
   if (Object.keys(scope).length) payload.proposed_scope = scope;
   try {
-    const response = await fetch('/api/analyze', {
-      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
-    });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30000);
+    let response;
+    try {
+      response = await fetch('/api/analyze', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload), signal: controller.signal
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
     if (!response.ok) {
       const text = await response.text();
       let detail = text.slice(0, 300) || response.statusText;
@@ -123,7 +135,7 @@ form.addEventListener('submit', async (event) => {
       throw new Error(detail);
     }
     current = await response.json();
-    const wall = stopProgress(started, true);
+    const wall = stopProgress(started, true, current.timing);
     render(current, wall);
   } catch (err) {
     stopProgress(started, false);
@@ -178,7 +190,9 @@ function buildPanels(r, wall) {
   const overlays = r.overlays.overlays.length ? table(['Overlay','Status','Note'], r.overlays.overlays.map(o=>`<tr><td>${esc(o.overlay)}</td><td>${esc(o.status)}</td><td>${esc(o.note)}</td></tr>`)) : '<p class="muted">No overlays flagged.</p>';
   const fees = `<p>${esc(r.fees.note)}</p><p class="small">${esc(r.fees.method)}</p>`;
   const combos = `<p>${esc(r.adu_combinations.note)}</p>` + table(['Configuration','Units','Available'], r.adu_combinations.configurations.map(c=>`<tr><td>${esc(c.name)}</td><td>${c.units}</td><td>${c.available?'yes':'not yet in effect'}</td></tr>`));
-  return { use, geometry:geom+`<p class="small">${esc(r.geometry.plain_language)}</p>`+overlays, adu:adu+killers+fees+combos, precedent:prec, permits, changes, claims, sources, backend:backendPanel(r, wall) };
+  const str = r.short_term_rental || {};
+  const strPanel = `<p>${esc(str.note || 'No STR rule module loaded.')}</p>` + table(['Requirement','Detail','Source'], (str.rules||[]).map(x=>`<tr><td>${esc(x.requirement)}</td><td>${esc(x.detail)}</td><td>${x.source_url?`<a href="${esc(x.source_url)}" target="_blank" rel="noopener noreferrer">official guidance</a>`:'—'}</td></tr>`));
+  return { use, geometry:geom+`<p class="small">${esc(r.geometry.plain_language)}</p>`+overlays, adu:adu+killers+fees+combos+`<h3>Short-term rental rules</h3>`+strPanel, precedent:prec, permits, changes, claims, sources, backend:backendPanel(r, wall) };
 }
 
 function render(r, wall) {
@@ -205,17 +219,26 @@ function render(r, wall) {
     const panel = document.createElement('div');
     panel.className = 'panel';
     panel.dataset.panel = key;
+    panel.id = `panel-${key}`;
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', `tab-${key}`);
     panel.hidden = key !== 'use';
     panel.innerHTML = html;
     panels.appendChild(panel);
   }
   for (const btn of document.querySelectorAll('#tabs button')) {
     btn.onclick = () => {
-      document.querySelectorAll('#tabs button').forEach(b=>b.classList.remove('active'));
+      document.querySelectorAll('#tabs button').forEach(b=>{
+        b.classList.remove('active');
+        b.setAttribute('aria-selected', 'false');
+      });
       btn.classList.add('active');
+      btn.setAttribute('aria-selected', 'true');
       document.querySelectorAll('.panel').forEach(p=>p.hidden = p.dataset.panel!==btn.dataset.tab);
+      btn.focus();
     };
   }
   results.hidden = false;
   results.scrollIntoView({ behavior:'smooth', block:'start' });
+  document.getElementById('tab-use').focus();
 }

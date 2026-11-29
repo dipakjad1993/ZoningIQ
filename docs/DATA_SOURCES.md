@@ -53,9 +53,9 @@ The seeded jurisdictions (Los Angeles, San Francisco, Oakland), zone dimensions,
 
 State law changes frequently. The automated procedure is:
 
-1. `POST /api/jobs/law-refresh` (or a scheduler) fetches each URL in `app/law_registry.py`, hashes the body with SHA-256, writes an immutable `source_snapshots` row, updates `checked_at`, and compares the hash with `law_freshness.source_sha256`.
-2. On mismatch the rule is set to `stale_pending_review` and a `law_change_events` row is written. It cannot be used as `verified` until a human reviews the diff and records a decision in `/api/verification-queue`.
-3. Update `effective_date` and `quote_exact` in `law_registry.py` when the change is confirmed, then re-run `python -m pytest`, `python -m ruff check .`, `python -m ruff format --check .` and `python -m mypy app`.
-4. The data gate tests (`tests/test_provenance.py`, `tests/test_law_watch.py`) fail if any citation lacks a `checked_at`, a hash, or an exact quote, or if the AB 956/SB 1117 effective dates regress.
+1. `POST /api/jobs/law-refresh` (requires the `jobs` scope) fetches each URL, hashes the captured page body with SHA-256, stores an idempotent `source_snapshots` row with the normalised text, updates `checked_at`, and records both a page hash (`source_sha256`/`raw_sha256`) and a verbatim-passage hash (`quote_sha256`) with character offsets.
+2. The first fetch establishes a baseline instead of a false "changed" event. Subsequent fetches compare the page hash. On mismatch the rule alone is set to `stale_pending_review`, one deduplicated `law_change_events` row is written with old/new quotes, and a `verification_queue` item is opened.
+3. A reviewer calls `POST /api/verification-queue/{id}/review` with `accept` or `reject`. Accepting writes the new verbatim passage, refreshes `quote_sha256`, and sets `verification=verified`. Rejecting retains the prior passage and sets `snapshot`. Either way the change event is resolved and cannot fire twice.
+4. Staleness is computed from `ZONINGIQ_LAW_FRESHNESS_MAX_AGE_DAYS` and surfaced by `/api/health/law-freshness`. Tests in `tests/test_provenance.py`, `tests/test_law_watch.py` and `tests/test_enterprise_hardening.py` cover verbatim quotes, baseline/diff, review/restore and effective-date gates. Run `python -m pytest`, `python -m ruff check .`, `python -m ruff format --check .` and `python -m mypy app` before deploying.
 
 Never upgrade a verification status without a fresh hash and `checked_at`. Never fabricate a source URL.

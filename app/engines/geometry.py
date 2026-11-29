@@ -5,7 +5,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.engines.utils import as_float
+from app.engines.utils import as_float, normalize_use
 from app.law_registry import citation_for
 from app.models import Parcel, ZoneDistrict
 from app.provenance import citation_from_row
@@ -30,6 +30,7 @@ def _compare(
     rule: str,
     citation: Citation | None,
     note: str | None = None,
+    hard: bool = False,
 ) -> GeometryCheck:
     if limit is None:
         return GeometryCheck(
@@ -55,7 +56,7 @@ def _compare(
     else:
         passed = proposed <= limit + 1e-9
         margin = limit - proposed
-    verdict: Verdict = "fits" if passed else "needs_variance"
+    verdict: Verdict = "fits" if passed else ("does_not_fit" if hard else "needs_variance")
     return GeometryCheck(
         dimension=dimension,
         limit=f"{limit:g} {unit}",
@@ -104,7 +105,7 @@ def evaluate(
 
     assumed_dimensions = False
     if width is None or depth is None:
-        if lot_area and lot_area > 0:
+        if lot_area is not None and lot_area > 0:
             depth_ratio = 1.25
             width = math.sqrt(lot_area / depth_ratio)
             depth = lot_area / width
@@ -140,8 +141,8 @@ def evaluate(
 
     envelope: dict[str, Any] = {
         "lot_area_sf": lot_area,
-        "lot_width_ft": round(width, 1) if width else None,
-        "lot_depth_ft": round(depth, 1) if depth else None,
+        "lot_width_ft": round(width, 1) if width is not None else None,
+        "lot_depth_ft": round(depth, 1) if depth is not None else None,
         "dimensions_assumed": assumed_dimensions,
         "area_basis": (
             "explicit total/footprint fields"
@@ -172,11 +173,10 @@ def evaluate(
 
     structure = scope.proposed_structure if scope else "other"
     conversion = bool(scope.conversion_in_place) if scope else False
-    is_adu = (
-        structure in {"detached_adu", "attached_adu"}
-        or "dwelling_unit" in str(request.intended_use).lower()
-        or request.intended_use.upper() in {"ADU", "JADU"}
-    )
+    is_adu = structure in {"detached_adu", "attached_adu"} or normalize_use(request.intended_use) in {
+        "accessory_dwelling_unit",
+        "junior_accessory_dwelling_unit",
+    }
     adu_override = bool(is_adu and scope)
 
     setback_citation = citation_for(db, "setback_ft") if db else None
@@ -218,6 +218,7 @@ def evaluate(
                 "min",
                 check_citation,
                 detail,
+                hard=adu_override and side in {"side", "rear"},
             )
         )
 
@@ -229,21 +230,27 @@ def evaluate(
                 legal_side_limit = 0.0
                 legal_rear_limit = 0.0
             else:
-                legal_side_limit = min(legal_side_limit or 4.0, 4.0)
-                legal_rear_limit = min(legal_rear_limit or 4.0, 4.0)
+                legal_side_limit = min(legal_side_limit if legal_side_limit is not None else 4.0, 4.0)
+                legal_rear_limit = min(legal_rear_limit if legal_rear_limit is not None else 4.0, 4.0)
         legal_side = max(legal_side_limit or 0, proposed_setbacks.get("side") or 0)
-        legal_front = max(required["front"] or 0, proposed_setbacks.get("front") or 0)
+        legal_front = max(
+            scope.prevailing_front_setback_ft
+            if scope and scope.prevailing_front_setback_ft is not None
+            else (required["front"] or 0),
+            proposed_setbacks.get("front") or 0,
+        )
         legal_rear = max(legal_rear_limit or 0, proposed_setbacks.get("rear") or 0)
         buildable_width = max(0.0, width - 2 * legal_side)
         buildable_depth = max(0.0, depth - legal_front - legal_rear)
         envelope["buildable_width_ft"] = round(buildable_width, 1)
         envelope["buildable_depth_ft"] = round(buildable_depth, 1)
-        envelope["buildable_footprint_sf"] = round(buildable_width * buildable_depth, 1)
+        envelope["setback_envelope_sf"] = round(buildable_width * buildable_depth, 1)
+        envelope["buildable_footprint_sf"] = envelope["setback_envelope_sf"]
     else:
         envelope["buildable_footprint_sf"] = None
 
-    max_far_area = lot_area * zone.max_far if lot_area and zone.max_far else None
-    envelope["max_floor_area_sf"] = round(max_far_area, 1) if max_far_area else None
+    max_far_area = lot_area * zone.max_far if lot_area is not None and zone.max_far is not None else None
+    envelope["max_floor_area_sf"] = round(max_far_area, 1) if max_far_area is not None else None
     result.checks.append(
         _compare(
             "Floor-area ratio (total floor area)",
@@ -257,9 +264,11 @@ def evaluate(
     )
 
     max_coverage_sf = (
-        lot_area * zone.max_lot_coverage_pct / 100 if lot_area and zone.max_lot_coverage_pct else None
+        lot_area * zone.max_lot_coverage_pct / 100
+        if lot_area is not None and zone.max_lot_coverage_pct is not None
+        else None
     )
-    envelope["max_coverage_sf"] = round(max_coverage_sf, 1) if max_coverage_sf else None
+    envelope["max_coverage_sf"] = round(max_coverage_sf, 1) if max_coverage_sf is not None else None
     result.checks.append(
         _compare(
             "Lot coverage (footprint)",
@@ -277,7 +286,7 @@ def evaluate(
     )
 
     envelope["max_height_ft"] = zone.max_height_ft
-    envelope["max_stories"] = math.floor(zone.max_height_ft / 10) if zone.max_height_ft else None
+    envelope["max_stories"] = math.floor(zone.max_height_ft / 10) if zone.max_height_ft is not None else None
     result.checks.append(
         _compare(
             "Height",
@@ -290,8 +299,39 @@ def evaluate(
         )
     )
 
+    assumptions: list[str] = []
+    if assumed_dimensions:
+        assumptions.append("rectangular lot inferred from lot area (depth = 1.25 x width)")
+    if height_assumed:
+        assumptions.append("height inferred at 10 ft per story")
+    if scope and scope.prevailing_front_setback_ft is None:
+        assumptions.append("prevailing front setback not supplied; district front yard used")
+    assumptions.append("no encroachment-plane, hillside, easement or specific-plan constraint loaded")
+
+    if envelope.get("buildable_footprint_sf") is not None:
+        candidates = [float(envelope["setback_envelope_sf"])]
+        if max_coverage_sf is not None:
+            candidates.append(max_coverage_sf)
+        effective_footprint = min(candidates)
+        reference = float(envelope["setback_envelope_sf"])
+        ratio = math.sqrt(effective_footprint / reference) if reference > 0 else 0.0
+        envelope["buildable_footprint_sf"] = round(effective_footprint, 1)
+        envelope["buildable_width_ft"] = round(float(envelope["buildable_width_ft"]) * ratio, 1)
+        envelope["buildable_depth_ft"] = round(float(envelope["buildable_depth_ft"]) * ratio, 1)
+        envelope["footprint_limited_by"] = (
+            "lot coverage" if max_coverage_sf is not None and max_coverage_sf <= reference else "setbacks"
+        )
+        stories_allowed = envelope["max_stories"] or max(1, int(stories or 1))
+        floors = min(stories_allowed, max(1, int(stories or stories_allowed)))
+        floor_candidates = [effective_footprint * floors]
+        if max_far_area is not None:
+            floor_candidates.append(max_far_area)
+        envelope["buildable_floor_area_sf"] = round(min(floor_candidates), 1)
+
+    envelope["assumptions"] = assumptions
+
     verdicts = [check.verdict for check in result.checks]
-    if use_status == "prohibited":
+    if use_status == "prohibited" or "does_not_fit" in verdicts:
         result.overall = "does_not_fit"
     elif "needs_variance" in verdicts:
         result.overall = "needs_variance"
@@ -301,17 +341,23 @@ def evaluate(
     envelope_text = []
     if envelope.get("buildable_footprint_sf") is not None:
         envelope_text.append(
-            f"the largest code-compliant footprint is about "
+            f"the largest footprint allowed by the loaded setbacks and coverage cap is about "
             f"{envelope['buildable_footprint_sf']:,.0f} sf "
             f"({envelope['buildable_width_ft']:,.0f} ft wide by "
-            f"{envelope['buildable_depth_ft']:,.0f} ft deep) after required setbacks"
+            f"{envelope['buildable_depth_ft']:,.0f} ft deep)"
         )
-    if max_far_area:
-        envelope_text.append(f"floor area is capped near {max_far_area:,.0f} sf at the district FAR")
-    if zone.max_height_ft:
+        if envelope.get("buildable_floor_area_sf") is not None:
+            envelope_text.append(
+                f"and the largest floor area under the loaded FAR and height assumptions is about "
+                f"{envelope['buildable_floor_area_sf']:,.0f} sf"
+            )
+    if max_far_area is not None:
+        envelope_text.append(f"the district FAR cap alone is {max_far_area:,.0f} sf")
+    if zone.max_height_ft is not None:
         envelope_text.append(f"height is capped at {zone.max_height_ft:g} ft")
-    if envelope.get("dimensions_assumed"):
-        envelope_text.append("lot dimensions were estimated and should be surveyed")
+    envelope_text.append(
+        "this is a screening envelope, not a certified buildable area: " + "; ".join(assumptions)
+    )
     if as_of:
         envelope_text.append(f"evaluated as of {as_of}")
 

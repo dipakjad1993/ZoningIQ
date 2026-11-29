@@ -17,6 +17,7 @@ from app.engines import (
     overlays,
     permit_history,
     precedent,
+    short_term_rental,
     use_matrix,
 )
 from app.engines.calibration import report as calibration_report
@@ -61,6 +62,7 @@ def _collect_sources(result: AnalysisResult) -> list[Any]:
         result.overlays.citations,
         result.fees.citations,
         result.adu_combinations.citations,
+        result.short_term_rental.citations,
     ]
     flattened = [citation for group in sections for citation in group]
     return dedupe_citations(flattened)
@@ -90,7 +92,7 @@ def _provenance(result: AnalysisResult) -> ProvenanceResult:
         citation_count=len(items),
         stale_count=sum(1 for item in items if item["verification"] == "stale_pending_review"),
         illustrative_count=sum(1 for item in items if item["verification"] == "illustrative"),
-        oldest_checked_at=min(checked) if checked else None,
+        oldest_checked_at=min(checked, key=lambda value: str(value)[:10]) if checked else None,
         freshness=items,
     )
 
@@ -181,6 +183,9 @@ def run(
     overlay_result = timed("Overlays.build", overlays.build, request, zone, parcel, db=db)
     fee_result = timed("Fees.build", fees.build, request, parcel, db=db, as_of=as_of)
     combo_result = timed("AdUCombinations.build", adu_combos.build, request, parcel, db=db, as_of=as_of)
+    str_result = timed(
+        "ShortTermRental.build", short_term_rental.build, request, jurisdiction, parcel, db, as_of
+    )
 
     result = AnalysisResult(
         as_of=as_of,
@@ -197,6 +202,7 @@ def run(
         overlays=overlay_result,
         fees=fee_result,
         adu_combinations=combo_result,
+        short_term_rental=str_result,
         buildable_envelope_summary=geom.plain_language,
         disclaimers=DISCLAIMERS,
     )
@@ -255,9 +261,9 @@ def run(
     return result
 
 
-def report_html(result: AnalysisResult) -> str:
-    return render_report(result)
+def report_html(result: AnalysisResult, nonce: str = "") -> str:
+    return render_report(result, nonce)
 
 
-def web_html(result: AnalysisResult, canonical_url: str) -> str:
-    return render_web_report(result, canonical_url)
+def web_html(result: AnalysisResult, canonical_url: str, nonce: str = "") -> str:
+    return render_web_report(result, canonical_url, nonce)

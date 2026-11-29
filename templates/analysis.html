@@ -6,11 +6,15 @@
 <title>{{ result.request.address or result.request.apn or 'Parcel' }}: can I build this? | ZoningIQ</title>
 <meta name="description" content="{{ result.buildable_envelope_summary | truncate(155) }}">
 <link rel="canonical" href="{{ canonical_url }}">
-<meta property="og:title" content="ZoningIQ feasibility: {{ result.request.intended_use }} in {{ result.code_resolver.jurisdiction or 'unsupported jurisdiction' }}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{ canonical_url }}">
+<meta property="og:site_name" content="ZoningIQ">
+<meta property="og:title" content="ZoningIQ screening: {{ result.request.intended_use }} in {{ result.code_resolver.jurisdiction or 'unsupported jurisdiction' }}">
 <meta property="og:description" content="Score {{ '%.0f'|format(score) }} of 100. Cited, date-stamped, honest about gaps.">
-<meta name="robots" content="index,follow">
+<meta name="twitter:card" content="summary">
+<meta name="robots" content="noindex,nofollow,noarchive">
 <script type="application/ld+json">{{ json_ld | safe }}</script>
-<style>
+<style nonce="{{ nonce }}">
   body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#12203a;background:#f6f8fc;margin:0;line-height:1.5}
   main{max-width:960px;margin:0 auto;padding:28px 20px 60px}
   header{background:#fff;border-bottom:1px solid #e2e8f0;padding:14px 28px;display:flex;gap:16px;align-items:center}

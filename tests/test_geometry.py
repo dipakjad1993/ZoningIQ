@@ -48,7 +48,8 @@ def test_all_fits():
         None,
     )
     assert result.overall == "fits"
-    assert result.buildable_envelope["buildable_footprint_sf"] == 5850.0
+    assert result.buildable_envelope["setback_envelope_sf"] == 5850.0
+    assert result.buildable_envelope["buildable_footprint_sf"] == 4000.0
 
 
 def test_far_exceedance_needs_variance():

@@ -133,8 +133,9 @@ def test_ab956_two_detached_adus_active_in_2027():
         p,
     )
     check = next(c for c in result.checks if c.rule == "AB 956 by-right count")
-    assert not check.passed
+    assert check.passed
     assert "800" in check.requirement
+    assert "local ordinance" in check.requirement
     db.close()
 
 

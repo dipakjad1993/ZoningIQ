@@ -93,7 +93,8 @@ def test_web_report_has_canonical_and_json_ld():
     assert 'rel="canonical"' in page
     assert "application/ld+json" in page
     assert "Dataset" in page
-    assert "FAQPage" in page
+    assert "BreadcrumbList" in page
+    assert "noindex,nofollow" in page
 
 
 def test_fact_atom_has_permanent_url():
@@ -147,7 +148,7 @@ def test_as_of_controls_future_ordinance_flag():
 def test_calibration_endpoint_reports_uncalibrated():
     body = client.get("/api/calibration").json()
     assert body["calibrated"] is False
-    assert "not calibrated" in body["note"] or "No held-out" in body["note"]
+    assert "uncalibrated" in body["note"] or "No held-out" in body["note"]
 
 
 def test_law_changes_content_hub():

@@ -1,0 +1,45 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: zoningiq
+      POSTGRES_USER: zoningiq
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - zoningiq-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zoningiq"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-change-me}"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-change-me}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ZONINGIQ_DATABASE_URL: postgresql://zoningiq:${POSTGRES_PASSWORD:-change-me}@db:5432/zoningiq
+      ZONINGIQ_REDIS_URL: redis://:${REDIS_PASSWORD:-change-me}@redis:6379/0
+      ZONINGIQ_PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8000}
+      ZONINGIQ_WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-change-me}
+      ZONINGIQ_BOOTSTRAP_API_KEY: ${BOOTSTRAP_API_KEY:-}
+      ZONINGIQ_CORS_ORIGINS: ${CORS_ORIGINS:-}
+      ZONINGIQ_REQUIRE_API_KEY: "true"
+      ZONINGIQ_SEED_ON_STARTUP: "false"
+
+volumes:
+  zoningiq-pg:

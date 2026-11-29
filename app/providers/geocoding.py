@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 from datetime import UTC
 from typing import Any
@@ -20,6 +21,13 @@ _GEO_KEY_HINTS = {
     "tract": ("census tract", "tract"),
     "block": ("block",),
 }
+_DIRECTIONS = {"n": "north", "s": "south", "e": "east", "w": "west"}
+_DIRECTION_WORDS = set(_DIRECTIONS.values()) | set(_DIRECTIONS.keys())
+
+
+def _direction_tokens(text: str | None) -> set[str]:
+    tokens = set(re.findall(r"\b[nsew]\b|\bnorth\b|\bsouth\b|\beast\b|\bwest\b", (text or "").lower()))
+    return {_DIRECTIONS.get(token, token) for token in tokens}
 
 
 def _extract_geography(geographies: dict[str, Any]) -> dict[str, Any]:
@@ -139,8 +147,21 @@ class CensusGeocoder(GeocodingProvider):
                 "state": (geo.get("state") or {}).get("name"),
                 "cache_hit": False,
                 "error": None,
+                "address_mismatch": False,
             }
-        if db is not None:
+            supplied = _direction_tokens(address)
+            matched = _direction_tokens(match.get("matchedAddress"))
+            if supplied and matched and supplied != matched:
+                result = _error(
+                    "Directional prefix mismatch: supplied "
+                    f"{', '.join(sorted(supplied))} but geocoder returned "
+                    f"{', '.join(sorted(matched))}. Confirm the address before relying on this analysis."
+                )
+                result["address_mismatch"] = True
+                result["matched_address"] = match.get("matchedAddress")
+                result["latitude"] = coords.get("y")
+                result["longitude"] = coords.get("x")
+        if db is not None and result.get("ok"):
             existing = db.query(GeocodeCache).filter(GeocodeCache.cache_key == key).first()
             if existing is None:
                 db.add(

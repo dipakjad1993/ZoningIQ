@@ -52,6 +52,10 @@ a { color:var(--blue); }
 .progress-head strong { font-variant-numeric:tabular-nums; font-size:18px; color:var(--blue); }
 .progressbar { height:8px; background:#e2e8f0; border-radius:6px; overflow:hidden; margin:8px 0; }
 #progress-fill { height:100%; width:2%; background:var(--blue); transition:width .15s linear; }
+#progress-fill.indeterminate { animation: zi-progress 1.2s ease-in-out infinite; }
+@keyframes zi-progress { 0% { width:12%; } 50% { width:70%; } 100% { width:12%; } }
+:focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+.pill.does_not_fit, .pill.prohibited, .pill.contradicted { background:#fee2e2; color:#991b1b; }
 .stages { list-style:none; margin:10px 0 0; padding:0; max-height:230px; overflow:auto; }
 .stages li { padding:4px 8px; border-left:3px solid #e2e8f0; margin-bottom:2px; font-size:12px; background:#f8fafc; }
 .stages li.active { border-left-color:var(--blue); background:#eff6ff; }

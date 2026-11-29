@@ -1,4 +1,4 @@
-# ZoningIQ runtime dependencies (pinned from the verified build environment).
+# Runtime dependencies, pinned from the verified build environment.
 fastapi==0.115.0
 uvicorn==0.30.6
 pydantic==2.13.4
@@ -6,12 +6,5 @@ pydantic-settings==2.14.2
 SQLAlchemy==2.0.51
 httpx==0.28.1
 Jinja2==3.1.6
-
-# Test and quality tooling.
-pytest==9.1.1
-pytest-asyncio==1.4.0
-pytest-xdist==3.6.1
-hypothesis==6.140.2
-ruff==0.13.3
-mypy==1.18.2
-pre-commit==4.3.0
+alembic==1.18.5
+redis==5.3.1

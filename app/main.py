@@ -1,13 +1,11 @@
 from __future__ import annotations
 
-import json
 from contextlib import asynccontextmanager
-from datetime import UTC
 from typing import Any
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -18,26 +16,27 @@ from app.data.seed import seed_if_empty
 from app.db import SessionLocal, get_db, init_db
 from app.engines.calibration import report as calibration_report
 from app.engines.report import render_law_changes
-from app.jobs.law_watch import freshness_report, refresh, unresolved_changes
+from app.jobs.law_watch import freshness_report, refresh, resolve_change, unresolved_changes
 from app.models import (
     Analysis,
+    ApiKey,
     AuditLog,
     BatchJob,
     FactAtom,
     IdempotencyRecord,
     VerificationQueue,
     Watchlist,
-    WatchTarget,
 )
-from app.provenance import sha256_text
+from app.provenance import sha256_text, utcnow
 from app.schemas import AnalysisRequest, AnalysisResult
 from app.security import (
     authenticate,
     issue_api_key,
+    revoke_api_key,
     security_middleware,
     validate_webhook_url,
 )
-from app.seo import canonical_url, entity_record
+from app.seo import canonical_path, canonical_url, entity_record, json_ld_script, robots_txt, sitemap_xml
 from app.services.analysis import report_html, run, web_html
 
 
@@ -46,19 +45,19 @@ class BatchRequest(BaseModel):
 
 
 class WatchlistCreate(BaseModel):
-    owner: str
-    name: str
+    owner: str = Field(min_length=1, max_length=160)
+    name: str = Field(min_length=1, max_length=160)
     webhook_url: str | None = None
-    email: str | None = None
+    email: str | None = Field(default=None, max_length=200)
     jurisdiction_id: int | None = None
-    zone_code: str | None = None
-    intended_use: str | None = None
-    apn: str | None = None
+    zone_code: str | None = Field(default=None, max_length=40)
+    intended_use: str | None = Field(default=None, max_length=120)
+    apn: str | None = Field(default=None, max_length=48)
 
 
 class ReviewDecision(BaseModel):
-    decision: str
-    reviewer: str
+    decision: str = Field(min_length=1, max_length=48)
+    reviewer: str = Field(min_length=1, max_length=120)
     notes: str | None = None
 
 
@@ -66,11 +65,33 @@ class LawRefreshRequest(BaseModel):
     allow_network: bool = True
 
 
+class KeyIssueRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    rate_limit: int = Field(default=60, ge=1, le=10000)
+    scopes: list[str] = Field(default_factory=lambda: ["analyze", "read"])
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
     with SessionLocal() as db:
-        seed_if_empty(db)
+        if settings.seed_on_startup:
+            seed_if_empty(db)
+        if settings.bootstrap_api_key:
+            digest = sha256_text(settings.bootstrap_api_key)
+            existing = db.query(ApiKey).filter(ApiKey.key_hash == digest).first()
+            if existing is None:
+                db.add(
+                    ApiKey(
+                        name="bootstrap-admin",
+                        key_hash=digest,
+                        active=1,
+                        rate_limit_per_minute=settings.rate_limit_per_minute,
+                        scopes=["admin", "analyze", "read", "review", "keys", "watch", "jobs"],
+                    )
+                )
+                db.commit()
     yield
 
 
@@ -86,11 +107,29 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "DELETE"],
     allow_headers=["X-API-Key", "X-Request-ID", "Idempotency-Key", "Content-Type"],
 )
 app.middleware("http")(security_middleware)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+
+
+def _auth(
+    request: Request,
+    db: Session,
+    x_api_key: str | None,
+    x_request_id: str | None,
+    required_scope: str | None = None,
+):
+    caller = authenticate(
+        db,
+        x_api_key,
+        x_request_id or "internal",
+        client_ip=request.client.host if request.client else None,
+        required_scope=required_scope,
+    )
+    request.state.principal = caller
+    return caller
 
 
 def principal(
@@ -99,41 +138,65 @@ def principal(
     x_api_key: str | None = Header(default=None),
     x_request_id: str | None = Header(default=None),
 ) -> str:
-    name = authenticate(db, x_api_key, x_request_id or "internal")
-    request.state.principal = name
-    return name
+    return _auth(request, db, x_api_key, x_request_id).name
 
 
-def _audit(request: Request, event: str, detail: dict[str, Any]) -> None:
-    with SessionLocal() as db:
-        db.add(
-            AuditLog(
-                event=event,
-                request_id=getattr(request.state, "request_id", None),
-                principal=getattr(request.state, "principal", "anonymous"),
-                detail_json=detail,
-            )
-        )
-        db.commit()
+def scoped(scope: str):
+    def dependency(
+        request: Request,
+        db: Session = Depends(get_db),
+        x_api_key: str | None = Header(default=None),
+        x_request_id: str | None = Header(default=None),
+    ) -> str:
+        return _auth(request, db, x_api_key, x_request_id, scope).name
+
+    return dependency
+
+
+admin = scoped("admin")
+reviewer = scoped("review")
+keys_manager = scoped("keys")
+job_runner = scoped("jobs")
+watch_manager = scoped("watch")
+analyzer = scoped("analyze")
+
+
+def _caller(request: Request):
+    value = getattr(request.state, "principal", None)
+    return value
+
+
+def _audit(request: Request, event: str, detail: dict[str, Any]) -> str:
+    from app.security import audit as write_audit
+
+    return write_audit(request, event, detail)
 
 
 @app.get("/", include_in_schema=False)
-def index() -> FileResponse:
-    return FileResponse(ROOT / "static" / "index.html")
+def index() -> Any:
+    return HTMLResponse((ROOT / "static" / "index.html").read_text(encoding="utf-8"))
+
+
+@app.get("/robots.txt", include_in_schema=False)
+def robots() -> PlainTextResponse:
+    return PlainTextResponse(robots_txt())
+
+
+@app.get("/sitemap.xml", include_in_schema=False)
+def sitemap(db: Session = Depends(get_db)) -> PlainTextResponse:
+    return PlainTextResponse(sitemap_xml(db), media_type="application/xml")
 
 
 @app.get("/api/health")
 def health(db: Session = Depends(get_db)) -> dict[str, Any]:
     freshness = freshness_report(db)
-    stale = sum(1 for item in freshness if item["verification"] == "stale_pending_review")
     return {
         "status": "ok",
         "version": __version__,
-        "database": settings.database_url,
         "live_geocoding": settings.geocode_enabled,
         "law_freshness": {
             "rules": len(freshness),
-            "stale": stale,
+            "stale": sum(1 for item in freshness if item["is_stale"]),
             "real_time": False,
             "claim": "captured snapshots with checked_at; never real-time",
         },
@@ -155,7 +218,7 @@ def law_refresh(
     payload: LawRefreshRequest,
     request: Request,
     db: Session = Depends(get_db),
-    _: str = Depends(principal),
+    _: str = Depends(job_runner),
 ) -> dict[str, Any]:
     events = refresh(db, allow_network=payload.allow_network)
     _audit(request, "law.refresh", {"events": len(events)})
@@ -168,7 +231,7 @@ def law_changelog(db: Session = Depends(get_db)) -> dict[str, Any]:
 
 
 @app.get("/law/changes", response_class=HTMLResponse)
-def law_changes_page(db: Session = Depends(get_db)) -> str:
+def law_changes_page(request: Request, db: Session = Depends(get_db)) -> str:
     from app.models import OrdinanceChange
 
     rows = db.query(OrdinanceChange).order_by(OrdinanceChange.effective_on).all()
@@ -186,22 +249,44 @@ def law_changes_page(db: Session = Depends(get_db)) -> str:
         for row in rows
     ]
     rules = freshness_report(db)
-    structured = json.dumps(
+    structured = json_ld_script(
         {
             "@context": "https://schema.org",
             "@type": "Dataset",
             "name": "ZoningIQ California ADU law change register",
             "description": "Captured law changes with effective dates and checked_at timestamps.",
-            "dateModified": rules[0]["checked_at"] if rules else None,
-        },
-        ensure_ascii=False,
+            "url": f"{settings.public_base_url.rstrip('/')}/law/changes",
+            "dateModified": next((item["checked_at"] for item in rules if item["checked_at"]), None),
+        }
     )
-    return render_law_changes(changes, rules, structured)
+    return render_law_changes(
+        changes,
+        rules,
+        structured,
+        getattr(request.state, "csp_nonce", ""),
+        f"{settings.public_base_url.rstrip('/')}/law/changes",
+    )
+
+
+def _load_result(analysis_id: int, db: Session, request: Request | None = None) -> AnalysisResult:
+    from app.security import Principal
+
+    record = db.query(Analysis).filter(Analysis.id == analysis_id).first()
+    if not record:
+        raise HTTPException(status_code=404, detail="Analysis not found")
+    if request is not None:
+        caller = _caller(request)
+        is_admin = isinstance(caller, Principal) and caller.has("admin")
+        if not is_admin and record.created_by not in (None, "anonymous", getattr(caller, "name", None)):
+            raise HTTPException(status_code=404, detail="Analysis not found")
+    payload = dict(record.result_json)
+    payload["id"] = record.id
+    return AnalysisResult(**payload)
 
 
 @app.get("/api/timeline/{analysis_id}")
-def parcel_timeline(analysis_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
-    result = _load_result(analysis_id, db)
+def parcel_timeline(analysis_id: int, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    result = _load_result(analysis_id, db, request)
     jurisdiction_id = result.code_resolver.jurisdiction_id
     apn = result.request.apn
     events: list[dict[str, Any]] = []
@@ -249,7 +334,6 @@ def jurisdictions(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     output = []
     for row in rows:
         zones = db.query(ZoneDistrict).filter(ZoneDistrict.jurisdiction_id == row.id).all()
-        entity = entity_record(row)
         output.append(
             {
                 "id": row.id,
@@ -257,7 +341,7 @@ def jurisdictions(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
                 "slug": row.slug,
                 "state": row.state,
                 "verification": row.verification,
-                "entity": entity,
+                "entity": entity_record(row),
                 "zones": [zone.code for zone in zones],
                 "code_effective_date": (
                     row.code_effective_date.isoformat() if row.code_effective_date else None
@@ -268,35 +352,90 @@ def jurisdictions(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return output
 
 
+@app.get("/api/jurisdictions/{slug}")
+def jurisdiction_detail(slug: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    from app.models import Jurisdiction, OrdinanceChange, ZoneDistrict
+
+    row = db.query(Jurisdiction).filter(Jurisdiction.slug == slug).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Jurisdiction not found")
+    zones = db.query(ZoneDistrict).filter(ZoneDistrict.jurisdiction_id == row.id).all()
+    return {
+        **entity_record(row),
+        "zones": [
+            {
+                "code": zone.code,
+                "name": zone.name,
+                "max_far": zone.max_far,
+                "max_height_ft": zone.max_height_ft,
+                "max_lot_coverage_pct": zone.max_lot_coverage_pct,
+                "front_setback_ft": zone.front_setback_ft,
+                "side_setback_ft": zone.side_setback_ft,
+                "rear_setback_ft": zone.rear_setback_ft,
+                "code_section": zone.code_section,
+                "source_url": zone.source_url,
+                "effective_date": zone.effective_date.isoformat() if zone.effective_date else None,
+                "verification": zone.verification,
+            }
+            for zone in zones
+        ],
+        "law_changes": [
+            {
+                "title": change.title,
+                "bill_number": change.bill_number,
+                "effective_on": change.effective_on.isoformat() if change.effective_on else None,
+                "source_url": change.source_url,
+                "verification": change.verification,
+            }
+            for change in db.query(OrdinanceChange).filter(OrdinanceChange.jurisdiction_id == row.id).all()
+        ],
+    }
+
+
 @app.post("/api/analyze", response_model=AnalysisResult)
 def analyze(
     payload: AnalysisRequest,
     request: Request,
     db: Session = Depends(get_db),
-    caller: str = Depends(principal),
+    caller: str = Depends(analyzer),
     idempotency_key: str | None = Header(default=None),
 ) -> AnalysisResult:
+    request_hash = sha256_text(payload.model_dump_json())
     if idempotency_key:
         existing = db.query(IdempotencyRecord).filter(IdempotencyRecord.key == idempotency_key).first()
         if existing:
+            if existing.request_sha256 != request_hash:
+                raise HTTPException(
+                    status_code=409, detail="Idempotency key was used with a different request body"
+                )
             record = db.query(Analysis).filter(Analysis.id == existing.analysis_id).first()
             if record:
                 stored = dict(record.result_json)
                 stored["id"] = record.id
                 return AnalysisResult(**stored)
             raise HTTPException(status_code=409, detail="Idempotency key conflicts with a missing record")
+
     result = run(
         db,
         payload,
         principal=caller,
         request_id=getattr(request.state, "request_id", None),
     )
+    if result.code_resolver.geocoding.get("address_mismatch"):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Geocoded address does not match the supplied address: "
+                f"{result.code_resolver.geocoding.get('error')}"
+            ),
+        )
     if idempotency_key:
         db.add(
             IdempotencyRecord(
                 key=idempotency_key,
                 analysis_id=result.id or 0,
-                request_sha256=sha256_text(payload.model_dump_json()),
+                request_sha256=request_hash,
+                principal=caller,
             )
         )
         db.commit()
@@ -318,7 +457,7 @@ def _process_batch(job_id: int, requests: list[AnalysisRequest], caller: str) ->
                 result = run(db, item, principal=caller)
                 ids.append(result.id or 0)
             except Exception as exc:
-                errors.append(f"{index}: {type(exc).__name__}: {exc}")
+                errors.append(f"{index}: analysis could not be completed ({type(exc).__name__})")
         job.analysis_ids = ids
         job.errors_json = errors
         job.completed = len(ids)
@@ -332,15 +471,9 @@ def analyze_batch(
     payload: BatchRequest,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    caller: str = Depends(principal),
+    caller: str = Depends(analyzer),
 ) -> dict[str, Any]:
-    from app.models import BatchJob
-
-    job = BatchJob(
-        status="queued",
-        total=len(payload.analyses),
-        principal=caller,
-    )
+    job = BatchJob(status="queued", total=len(payload.analyses), principal=caller)
     db.add(job)
     db.commit()
     db.refresh(job)
@@ -349,11 +482,15 @@ def analyze_batch(
 
 
 @app.get("/api/analyze/batch/{job_id}")
-def batch_status(job_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
-    from app.models import BatchJob
+def batch_status(job_id: int, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    from app.security import Principal
 
     job = db.query(BatchJob).filter(BatchJob.id == job_id).first()
     if not job:
+        raise HTTPException(status_code=404, detail="Batch job not found")
+    caller = _caller(request)
+    is_admin = isinstance(caller, Principal) and caller.has("admin")
+    if not is_admin and job.principal not in (None, "anonymous", getattr(caller, "name", None)):
         raise HTTPException(status_code=404, detail="Batch job not found")
     return {
         "id": job.id,
@@ -366,32 +503,26 @@ def batch_status(job_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     }
 
 
-def _load_result(analysis_id: int, db: Session) -> AnalysisResult:
-    record = db.query(Analysis).filter(Analysis.id == analysis_id).first()
-    if not record:
-        raise HTTPException(status_code=404, detail="Analysis not found")
-    payload = dict(record.result_json)
-    payload["id"] = record.id
-    return AnalysisResult(**payload)
-
-
 @app.get("/api/analysis/{analysis_id}", response_model=AnalysisResult)
-def get_analysis(analysis_id: int, db: Session = Depends(get_db)) -> AnalysisResult:
-    return _load_result(analysis_id, db)
+def get_analysis(analysis_id: int, request: Request, db: Session = Depends(get_db)) -> AnalysisResult:
+    return _load_result(analysis_id, db, request)
 
 
 @app.get("/api/report/{analysis_id}", response_class=HTMLResponse)
-def get_report(analysis_id: int, db: Session = Depends(get_db)) -> str:
-    return report_html(_load_result(analysis_id, db))
+def get_report(analysis_id: int, request: Request, db: Session = Depends(get_db)) -> str:
+    return report_html(_load_result(analysis_id, db, request), getattr(request.state, "csp_nonce", ""))
 
 
 @app.get("/analysis/{slug}", response_class=HTMLResponse)
-def get_web_report(slug: str, db: Session = Depends(get_db)) -> str:
+def get_web_report(slug: str, request: Request, db: Session = Depends(get_db)) -> Any:
     tail = slug.rsplit("-", 1)[-1]
     if not tail.isdigit():
         raise HTTPException(status_code=404, detail="Analysis not found")
-    result = _load_result(int(tail), db)
-    return web_html(result, canonical_url(result))
+    result = _load_result(int(tail), db, request)
+    expected = canonical_path(result).removeprefix("/analysis/")
+    if slug != expected:
+        return RedirectResponse(url=f"/{expected}", status_code=301)
+    return web_html(result, canonical_url(result), getattr(request.state, "csp_nonce", ""))
 
 
 @app.get("/api/facts/{fact_id}")
@@ -418,9 +549,9 @@ def calibration(jurisdiction_id: int | None = None, db: Session = Depends(get_db
 
 @app.get("/api/audit")
 def audit_log(
-    limit: int = 100, db: Session = Depends(get_db), _: str = Depends(principal)
+    limit: int = 100, db: Session = Depends(get_db), _: str = Depends(admin)
 ) -> list[dict[str, Any]]:
-    rows = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(min(limit, 1000)).all()
+    rows = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(max(1, min(limit, 1000))).all()
     return [
         {
             "id": row.id,
@@ -430,13 +561,15 @@ def audit_log(
             "analysis_id": row.analysis_id,
             "created_at": row.created_at.isoformat(),
             "detail": row.detail_json,
+            "entry_hash": row.entry_hash,
+            "prev_hash": row.prev_hash,
         }
         for row in rows
     ]
 
 
 @app.get("/api/audit/export")
-def audit_export(db: Session = Depends(get_db), _: str = Depends(principal)) -> JSONResponse:
+def audit_export(db: Session = Depends(get_db), _: str = Depends(admin)) -> JSONResponse:
     rows = audit_log(limit=1000, db=db)
     return JSONResponse(
         content=rows,
@@ -446,14 +579,37 @@ def audit_export(db: Session = Depends(get_db), _: str = Depends(principal)) -> 
 
 @app.post("/api/keys")
 def create_key(
-    name: str, rate_limit: int = 60, db: Session = Depends(get_db), _: str = Depends(principal)
+    payload: KeyIssueRequest, db: Session = Depends(get_db), _: str = Depends(keys_manager)
 ) -> dict[str, Any]:
-    key_id, raw = issue_api_key(db, name, rate_limit)
+    key_id, raw = issue_api_key(db, payload.name, payload.rate_limit, payload.scopes, payload.expires_in_days)
     return {"id": key_id, "key": raw, "note": "Store this key securely; it is not shown again."}
 
 
+@app.get("/api/keys")
+def list_keys(db: Session = Depends(get_db), _: str = Depends(keys_manager)) -> list[dict[str, Any]]:
+    return [
+        {
+            "id": row.id,
+            "name": row.name,
+            "active": bool(row.active),
+            "scopes": row.scopes,
+            "rate_limit_per_minute": row.rate_limit_per_minute,
+            "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+            "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None,
+        }
+        for row in db.query(ApiKey).order_by(ApiKey.id).all()
+    ]
+
+
+@app.delete("/api/keys/{key_id}")
+def delete_key(key_id: int, db: Session = Depends(get_db), _: str = Depends(keys_manager)) -> dict[str, Any]:
+    if not revoke_api_key(db, key_id):
+        raise HTTPException(status_code=404, detail="API key not found")
+    return {"id": key_id, "active": False}
+
+
 @app.get("/api/verification-queue")
-def verification_queue(db: Session = Depends(get_db), _: str = Depends(principal)) -> list[dict[str, Any]]:
+def verification_queue(db: Session = Depends(get_db), _: str = Depends(reviewer)) -> list[dict[str, Any]]:
     rows = db.query(VerificationQueue).filter(VerificationQueue.status == "pending").all()
     return [
         {
@@ -461,6 +617,8 @@ def verification_queue(db: Session = Depends(get_db), _: str = Depends(principal
             "analysis_id": row.analysis_id,
             "jurisdiction_id": row.jurisdiction_id,
             "zone_code": row.zone_code,
+            "rule_key": row.rule_key,
+            "law_change_event_id": row.law_change_event_id,
             "status": row.status,
         }
         for row in rows
@@ -472,18 +630,24 @@ def review_item(
     item_id: int,
     decision: ReviewDecision,
     db: Session = Depends(get_db),
-    _: str = Depends(principal),
+    _: str = Depends(reviewer),
 ) -> dict[str, Any]:
-    from datetime import datetime
-
     item = db.query(VerificationQueue).filter(VerificationQueue.id == item_id).first()
     if not item:
         raise HTTPException(status_code=404, detail="Queue item not found")
+    if item.rule_key and item.law_change_event_id:
+        try:
+            return {
+                "id": item_id,
+                **resolve_change(db, item_id, decision.reviewer, decision.decision, decision.notes),
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     item.status = "reviewed"
     item.decision = decision.decision
     item.reviewer = decision.reviewer
     item.notes = decision.notes
-    item.decided_at = datetime.now(UTC)
+    item.decided_at = utcnow()
     db.commit()
     return {"id": item.id, "status": item.status, "decision": item.decision}
 
@@ -492,15 +656,12 @@ def review_item(
 def create_watchlist(
     payload: WatchlistCreate,
     db: Session = Depends(get_db),
-    _: str = Depends(principal),
+    caller: str = Depends(watch_manager),
 ) -> dict[str, Any]:
+    from app.models import WatchTarget
+
     url = validate_webhook_url(payload.webhook_url)
-    row = Watchlist(
-        owner=payload.owner,
-        name=payload.name,
-        webhook_url=url,
-        email=payload.email,
-    )
+    row = Watchlist(owner=caller, name=payload.name, webhook_url=url, email=payload.email)
     db.add(row)
     db.flush()
     db.add(
@@ -544,7 +705,7 @@ def mcp_call(
     tool: str,
     payload: dict[str, Any],
     db: Session = Depends(get_db),
-    caller: str = Depends(principal),
+    caller: str = Depends(analyzer),
 ) -> dict[str, Any]:
     if tool == "law_freshness":
         return {"rules": freshness_report(db)}

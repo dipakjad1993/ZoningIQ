@@ -24,6 +24,8 @@ KILLER_RULES: dict[str, tuple[str, str]] = {
         "nonconforming",
     ),
     "Owner occupancy": ("Owner-occupancy requirement", "owner_occupancy"),
+    "AB 956 by-right count": ("AB 956 by-right path unavailable for this configuration", "ab956"),
+    "Impact fee basis": ("Impact-fee basis requires city confirmation", "sb1117"),
 }
 
 
@@ -88,7 +90,7 @@ def build(
         result.citations.append(cit)
 
     citations = {
-        key: citation_for(db, key) if db else None
+        key: citation_for(db, key, as_of=as_of_date) if db else None
         for key in (
             "jadu_max_sf",
             "no_min_lot_size",
@@ -113,7 +115,9 @@ def build(
 
     def cit(key: str) -> Citation:
         value = citations[key]
-        assert value is not None
+        if value is None:
+            value = registry_citation(key, as_of=as_of_date)
+            citations[key] = value
         return value
 
     is_jadu = use == "junior_accessory_dwelling_unit"
@@ -140,6 +144,7 @@ def build(
     structure = scope.proposed_structure if scope else "detached_adu"
     conversion = bool(scope.conversion_in_place) if scope else False
     num_detached = scope.num_detached_adus if scope else 1
+    bedrooms = scope.bedrooms if scope else None
     observed_sf = f"{proposed_sf:g} sf" if proposed_sf is not None else "not supplied"
 
     if is_jadu:
@@ -155,24 +160,32 @@ def build(
         cap = 1200.0
         detail = "Gov. Code section 66314(d)(5) sets the 1,200 sf ceiling."
         if ab956_active and num_detached >= 2:
-            cap = 800.0
             add(
                 "AB 956 by-right count",
-                "Two detached ADUs may be approved ministerially, each ≤ 800 sf",
+                "Two detached ADUs may be approved ministerially; a local ordinance MAY cap each at 800 sf",
                 f"{num_detached} detached ADU(s), {observed_sf}",
-                proposed_sf is not None and proposed_sf <= cap,
+                True,
                 cit("ab956"),
-                "AB 956 (Ch. 791, Stats. 2026) is effective 1 January 2027.",
+                (
+                    "AB 956 (Ch. 791, Stats. 2026), effective 1 January 2027, amends "
+                    "Gov. Code section 66323(a)(2). The 800 sf limit is a local option, "
+                    "not a state-imposed ceiling. Confirm the city's ordinance."
+                ),
             )
-            detail = "AB 956 permits two by-right detached ADUs capped at 800 sf each."
+            detail = (
+                "AB 956 permits two by-right detached ADUs. No authoritative local "
+                "size cap is loaded; confirm with the city."
+            )
         local = next((r for r in local_rules if r.rule_key == "detached_max_sf"), None)
         if local and isinstance(local.value_json.get("max_sf"), (int, float)):
             local_cap = float(local.value_json["max_sf"])
-            if local_cap >= 850.0:
+            floor = 1000.0 if (bedrooms or 0) > 1 else 850.0
+            if local_cap >= floor:
                 cap = min(cap, local_cap)
         add(
             "Detached ADU size",
-            f"≤ {cap:g} sf (state ceiling 1,200 sf; AB 956 by-right ceiling 800 sf)",
+            f"≤ {cap:g} sf (state ceiling 1,200 sf; statutory local floor "
+            f"{1000 if (bedrooms or 0) > 1 else 850:g} sf)",
             observed_sf,
             proposed_sf is not None and proposed_sf <= cap,
             cit("detached_max_sf"),
