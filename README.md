@@ -2,7 +2,7 @@
 
 **Parcel-level zoning and entitlement feasibility — address in, cited answer out.**
 
-![Python](https://img.shields.io/badge/Python-3.11%2B-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.140-009688) ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-orange) ![Tests](https://img.shields.io/badge/tests-90%20passed-brightgreen) ![Coverage](https://img.shields.io/badge/coverage-87%25-brightgreen) ![Quality](https://img.shields.io/badge/ruff-mypy-clean-green) ![License](https://img.shields.io/badge/license-MIT-green) ![Real-time](https://img.shields.io/badge/real--time-NO-red)
+![Python](https://img.shields.io/badge/Python-3.11%2B-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.140-009688) ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-orange) ![Tests](https://img.shields.io/badge/tests-93%20passed-brightgreen) ![Coverage](https://img.shields.io/badge/coverage-87%25-brightgreen) ![Quality](https://img.shields.io/badge/ruff-mypy-clean-green) ![License](https://img.shields.io/badge/license-MIT-green) ![Real-time](https://img.shields.io/badge/real--time-NO-red)
 
 > The highest-value fact about a parcel is not its price — it is what you are **legally allowed to do with it**. ZoningIQ turns that into a fast, cited, date-stamped answer. Every claim carries a source, an effective date, a `checked_at` timestamp and a verification class. When it does not know, it says so.
 
@@ -12,6 +12,7 @@
 
 - [Why it exists](#why-it-exists)
 - [What you get](#what-you-get)
+- [Interface and operations](#interface-and-operations)
 - [60-second quick start](#60-second-quick-start)
 - [Honest data policy](#honest-data-policy)
 - [How it works](#how-it-works)
@@ -74,6 +75,27 @@ A single analysis returns:
 
 ---
 
+## Interface and operations
+
+The front end is a single design system, not four independent pages. `static/tokens.css` owns the type scale, colour tokens, spacing, radii, focus states, dark mode, print rules and reduced-motion behaviour; `static/styles.css` holds only app layout. All three server-rendered templates consume the same sheet, so H1s, scores, pills and tables no longer drift between the app, the web report, the law hub and the PDF sheet.
+
+| Area | What shipped |
+|---|---|
+| Navigation | Persistent sticky header on every page with Analyze, Law changes, Jurisdictions, Console, Method, Docs and Health, active-page state and skip links |
+| Analysis form | Three-step flow (Location → Intent → Scope), empty defaults with placeholders, explicit units, per-step validation and session persistence |
+| Progress | Real server-side stage events streamed over SSE from `POST /api/analyze/stream`; no simulated progress or invented stage names |
+| Results | SVG feasibility gauge with a shaded heuristic band, parcel/setback envelope diagram, scrollable nine-tab dashboard with WAI-ARIA keyboard navigation |
+| Provenance UX | Copy-citation and copy-shareable-link buttons beside every source and result |
+| Power tools | Command palette (`Ctrl`/`Cmd` + `K`), as-of comparison mode, print/PDF sheet |
+| Typography | Self-hosted Inter Variable (UI) and JetBrains Mono Variable (numeric/code), seven-step 1.2-ratio scale, `tabular-nums`, self-hosted `font-display: swap` with preload |
+| Accessibility | 12px minimum type, AA-safe muted text, visible focus rings, semantic pills with icons (never colour alone), reduced-motion support, proper tablist keyboard pattern |
+| Operations | `/console` UI for API keys, verification queue, watchlists, audit trail, batch jobs and law freshness, authenticated with a scoped API key held only in `sessionStorage` |
+| Brand assets | SVG favicon, icon sprite and social preview image |
+
+Font binaries are under `static/fonts/` with their SIL Open Font Licenses (`OFL-Inter.txt`, `OFL-JetBrainsMono.txt`).
+
+---
+
 ## 60-second quick start
 
 ```powershell
@@ -86,13 +108,23 @@ $env:ZONINGIQ_REQUIRE_API_KEY = "false"
 .\run.bat
 ```
 
-Open `http://127.0.0.1:8000` for the UI and `/docs` for OpenAPI. Click **Load demo** to populate the address and scope.
+Open `http://127.0.0.1:8000` for the UI and `/docs` for OpenAPI. The form starts empty; click **Load demo** to populate the address and scope. Press `Ctrl`/`Cmd` + `K` for the command palette, and open `/console` for the operations UI (paste a scoped API key there).
 
 ```powershell
 curl -X POST http://127.0.0.1:8000/api/analyze `
   -H "Content-Type: application/json" `
   -d '{"address":"200 N Spring St","city":"Los Angeles","state":"CA","apn":"DEMO-LA-001","intended_use":"ADU","proposed_scope":{"proposed_structure":"detached_adu","proposed_sf":900,"stories":1,"height_ft":16,"lot_area_sf":5200,"lot_width_ft":50,"lot_depth_ft":104,"front_setback_ft":20,"side_setback_ft":4,"rear_setback_ft":4,"existing_primary_sf":1600},"agent_claims":"You can definitely add an ADU and rent it on Airbnb."}'
 ```
+
+The browser uses the streaming variant, which emits real stage timings as they happen:
+
+```powershell
+curl -N -X POST http://127.0.0.1:8000/api/analyze/stream `
+  -H "Content-Type: application/json" `
+  -d '{"city":"Los Angeles","state":"CA","intended_use":"ADU"}'
+```
+
+Events are `stage` (`start`/`done` with measured milliseconds), `result` (the full `AnalysisResult`) and `end`. The UI falls back to `POST /api/analyze` if streaming is unavailable.
 
 Migrations and production mode:
 
@@ -149,7 +181,7 @@ flowchart TD
     LR --> I
 ```
 
-`POST /api/analyze` validates with Pydantic v2, authenticates and rate-limits, resolves the parcel, runs the engines against `as_of`, deduplicates citations by verification rank and recency, scores, renders, and persists the result, fact atoms and a hash-chained audit entry. An idempotency key replays only an identical payload.
+`POST /api/analyze` validates with Pydantic v2, authenticates and rate-limits, resolves the parcel, runs the engines against `as_of`, deduplicates citations by verification rank and recency, scores, renders, and persists the result, fact atoms and a hash-chained audit entry. An idempotency key replays only an identical payload. `POST /api/analyze/stream` runs the same service in a worker thread and pushes a `stage` event before and after every timed function, so the UI shows measured progress rather than a fabricated animation.
 
 ---
 
@@ -158,6 +190,7 @@ flowchart TD
 | Method | Path | Purpose | Scope |
 |---|---|---|---|
 | POST | `/api/analyze` | Full cited analysis; supports `Idempotency-Key` | `analyze` |
+| POST | `/api/analyze/stream` | Same analysis as SSE: real `stage`, `result`, `end` events | `analyze` |
 | POST | `/api/analyze/batch` | Queued batch (≤100 analyses) | `analyze` |
 | GET | `/api/analyze/batch/{id}` | Batch status | read |
 | GET | `/api/analysis/{id}` | Stored result | read, owner-scoped |
@@ -177,6 +210,7 @@ flowchart TD
 | POST | `/api/watchlists` | Signed HTTPS webhook subscriptions | `watch` |
 | GET / POST | `/mcp/tools`, `/mcp/call/{tool}` | Tool listing and invocation (REST-style) | `analyze` |
 | GET | `/robots.txt`, `/sitemap.xml` | Crawler discovery | public |
+| GET | `/console` | Operations UI for keys, reviews, watchlists, audit and jobs | UI, API key |
 
 ---
 
@@ -198,7 +232,8 @@ flowchart TD
 - **Headers:** HSTS, Permissions-Policy, COOP/COEP, referrer policy, nonce-based CSP with no `unsafe-inline`.
 - **Webhooks:** HTTPS on port 443, public-host resolution check, no credentials in URL, HMAC-signed payloads; jurisdiction, use, zone and APN filters applied per change event.
 - **Audit:** SHA-256 hash chain over every audit entry, written once per event by a single atomic writer.
-- **Search:** `robots.txt`, `sitemap.xml`, absolute canonicals, 301 canonical redirects, escaped nonce-bearing JSON-LD, `noindex` on user-generated analyses; `Dataset` / `WebSite` / `Organization` / `BreadcrumbList` structured data on public pages. `ZONINGIQ_ENFORCE_NOINDEX` controls both the robots directive and the robots.txt rule.
+- **Search:** `robots.txt`, `sitemap.xml`, absolute canonicals, 301 canonical redirects, escaped nonce-bearing JSON-LD, `noindex` on user-generated analyses; `Dataset` / `WebSite` / `Organization` / `BreadcrumbList` structured data on public pages. `ZONINGIQ_ENFORCE_NOINDEX` controls both the robots directive and the robots.txt rule. The sitemap never lists paths that `robots.txt` disallows.
+- **No inline code in markup:** templates use external, nonce-compatible stylesheets and scripts, so the existing CSP needs no `unsafe-inline` for the UI. Fonts and icons are same-origin.
 
 ---
 
@@ -215,7 +250,7 @@ python -m mypy app
 
 `pytest-xdist` is included in the dev requirements; add `-n auto --dist loadfile` locally if you want parallel workers. CI runs the same gates on Python 3.11, 3.12 and 3.13, plus `pip-audit` and `bandit`.
 
-**Current state: 90 tests pass; 87% coverage; ruff, format and mypy clean.** Property-based tests cover Wilson bounds and envelope invariants; dedicated tests cover verbatim quotes, the baseline/diff/review cycle, claim grading, fee arithmetic, SSRF rejection, scope enforcement, idempotency mismatch, JSON-LD escaping, geocoder mismatch detection, the audit hash chain, owner-scoped reads with keys enabled, per-event watch filters and scoring weight renormalisation. CI runs Python 3.11/3.12/3.13 with coverage, dependency audit and Bandit.
+**Current state: 93 tests pass; 87% coverage; ruff, format, mypy, Bandit and pip-audit clean.** Property-based tests cover Wilson bounds and envelope invariants; dedicated tests cover verbatim quotes, the baseline/diff/review cycle, claim grading, fee arithmetic, SSRF rejection, scope enforcement, idempotency mismatch, JSON-LD escaping, geocoder mismatch detection, the audit hash chain, owner-scoped reads with keys enabled, per-event watch filters, scoring weight renormalisation, real SSE stage events, the console route and the robots/sitemap consistency rule. CI runs Python 3.11/3.12/3.13 with coverage, dependency audit and Bandit.
 
 ---
 
@@ -262,6 +297,7 @@ All settings are prefixed `ZONINGIQ_`; copy `.env.example` to `.env` and replace
 - **Precise matching and filtering.** Jurisdiction and parcel joins use exact normalized identifiers; webhook watch targets apply use, jurisdiction, zone and APN filters per change event.
 - **Structured data that renders.** JSON-LD carries the CSP nonce, `ZONINGIQ_ENFORCE_NOINDEX` controls both meta and robots directives, and canonical URLs no longer conflict with crawler rules.
 - **Operable at load.** Fact atoms are written in one pass, law fetches run concurrently, raw exception strings never reach API responses, and every module logs through standard `logging`.
+- **Streaming without body-replay conflicts.** The SSE path is exempt from the body-buffering replay wrapper and enforces the size cap through `Content-Length`, so the response stream and disconnect listener do not fight over the request body.
 
 ---
 
@@ -273,6 +309,9 @@ All settings are prefixed `ZONINGIQ_`; copy `.env.example` to `.env` and replace
 - Privacy deletion/retention endpoints require a policy decision; configure retention via `ZONINGIQ_PII_RETENTION_DAYS`.
 - LA is the only jurisdiction with a dedicated short-term-rental rule module.
 - Screening output is not legal advice and must be confirmed with the local planning department.
+- Only Latin and Latin-ext font subsets are bundled; other writing systems need additional `@font-face` subsets.
+- Accessibility automation (axe, Lighthouse CI, Core Web Vitals RUM) is documented as a recommendation but is not wired into CI yet.
+- The console surfaces existing APIs only; it does not add endpoints that are absent from the backend (for example, there is no watchlist listing or deletion route).
 
 ---
 
@@ -282,6 +321,9 @@ All settings are prefixed `ZONINGIQ_`; copy `.env.example` to `.env` and replace
 - [Pew: states embracing housing reform in 2026](https://www.pew.org/en/research-and-analysis/articles/2026/10/29/more-states-have-embraced-housing-policy-reform-in-2026)
 - [AEI: 2026 state housing supply legislation update](https://www.aei.org/wp-content/uploads/2026/10/AEI-2026-State-Housing-Supply-Legislation-Update-10.22.2026-final.pdf)
 - [Google: AI optimization and search guidance](https://developers.google.com/search/docs/fundamentals/ai-optimization-guide)
+- [Google: Core Web Vitals thresholds (LCP, INP, CLS)](https://developers.google.com/search/docs/appearance/core-web-vitals)
+- [Atlassian: typography at scale](https://www.atlassian.com/blog/how-we-build/implementing-typography-at-scale-the-journey-behind-the-screens)
+- [Lollypop: enterprise SaaS typography rules, 2026](https://lollypop.design/blog/2026/july/enterprise-saas-typography-rules/)
 - Zoning data vendors and full comparison: [`docs/RESEARCH.md`](docs/RESEARCH.md)
 
 ---
