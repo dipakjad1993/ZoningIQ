@@ -262,14 +262,19 @@ def validate_webhook_url(url: str | None) -> str | None:
 async def security_middleware(request: Request, call_next):
     request.state.request_id = clean_request_id(request.headers.get("X-Request-ID"))
     request.state.csp_nonce = uuid.uuid4().hex
-    body = await request.body()
-    if len(body) > settings.max_request_bytes:
-        return JSONResponse(status_code=413, content={"detail": "Request body too large"})
+    if request.url.path == "/api/analyze/stream":
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > settings.max_request_bytes:
+            return JSONResponse(status_code=413, content={"detail": "Request body too large"})
+    else:
+        body = await request.body()
+        if len(body) > settings.max_request_bytes:
+            return JSONResponse(status_code=413, content={"detail": "Request body too large"})
 
-    async def limited_receive():
-        return {"type": "http.request", "body": body, "more_body": False}
+        async def limited_receive():
+            return {"type": "http.request", "body": body, "more_body": False}
 
-    request._receive = limited_receive
+        request._receive = limited_receive
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
     response.headers["X-Content-Type-Options"] = "nosniff"

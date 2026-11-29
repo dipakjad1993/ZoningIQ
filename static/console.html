@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZoningIQ — enterprise console</title>
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="theme-color" content="#1d4ed8">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="preload" href="/static/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="/">ZoningIQ&trade;</a>
+  <span class="tagline">Enterprise operations console</span>
+  <nav class="topnav" aria-label="Primary">
+    <a href="/"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-home"/></svg>Analyze</a>
+    <a href="/law/changes"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-file"/></svg>Law changes</a>
+    <a href="/api/jurisdictions"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-layers"/></svg>Jurisdictions</a>
+    <a href="/console" aria-current="page"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-shield"/></svg>Console</a>
+    <a href="/#method"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-info"/></svg>Method</a>
+    <a href="/docs"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-external"/></svg>Docs</a>
+    <a href="/api/health"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-activity"/></svg>Health</a>
+  </nav>
+</header>
+<main id="main" class="main">
+  <nav class="breadcrumb" aria-label="Breadcrumb"><a href="/">Home</a><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons.svg#i-chevron"/></svg><span aria-current="page">Console</span></nav>
+  <h1>Enterprise console</h1>
+  <p class="muted">Key management, review queue, law freshness, audit trail, watchlists and batch jobs. Requires an API key with the appropriate scope.</p>
+
+  <section class="card">
+    <div class="console-toolbar">
+      <label><span>API key</span><input id="api-key" type="password" placeholder="Paste an API key" autocomplete="off"></label>
+      <button id="check-health" type="button" class="ghost">Check connection</button>
+    </div>
+    <div id="console-message" class="callout" role="status" aria-live="polite" hidden></div>
+  </section>
+
+  <div class="console-grid">
+    <section class="card">
+      <h2>Law freshness</h2>
+      <button type="button" id="load-freshness" class="ghost small-btn">Refresh report</button>
+      <button type="button" id="run-refresh" class="small-btn">Run law refresh</button>
+      <div id="freshness-view" class="mt-3"><p class="muted">Not loaded.</p></div>
+    </section>
+
+    <section class="card">
+      <h2>Verification queue</h2>
+      <button type="button" id="load-queue" class="ghost small-btn">Load pending items</button>
+      <div id="queue-view" class="mt-3"><p class="muted">Not loaded.</p></div>
+    </section>
+
+    <section class="card">
+      <h2>API keys</h2>
+      <button type="button" id="load-keys" class="ghost small-btn">List keys</button>
+      <form id="key-form" class="mt-3">
+        <div class="grid">
+          <label><span>Name</span><input name="name" required placeholder="reporting-service"></label>
+          <label><span>Rate limit / min</span><input name="rate_limit" type="number" value="60" min="1" max="10000"></label>
+          <label><span>Scopes (comma separated)</span><input name="scopes" value="analyze,read"></label>
+          <label><span>Expires in days</span><input name="expires_in_days" type="number" min="1" max="3650" placeholder="never"></label>
+        </div>
+        <button type="submit" class="small-btn">Issue key</button>
+      </form>
+      <div id="keys-view" class="mt-3"></div>
+    </section>
+
+    <section class="card">
+      <h2>Watchlists</h2>
+      <form id="watch-form">
+        <div class="grid">
+          <label><span>Owner</span><input name="owner" required placeholder="planning-team"></label>
+          <label><span>Name</span><input name="name" required placeholder="LA R1 ADU watch"></label>
+          <label><span>Jurisdiction ID</span><input name="jurisdiction_id" type="number" min="1" placeholder="1"></label>
+          <label><span>Zone code</span><input name="zone_code" placeholder="R1"></label>
+          <label><span>Intended use</span><input name="intended_use" placeholder="ADU"></label>
+          <label><span>APN</span><input name="apn" placeholder="DEMO-LA-001"></label>
+          <label><span>Email</span><input name="email" type="email" placeholder="team@example.org"></label>
+          <label><span>Webhook URL</span><input name="webhook_url" placeholder="https://example.org/hook"></label>
+        </div>
+        <button type="submit" class="small-btn">Create watchlist</button>
+      </form>
+      <div id="watch-view" class="mt-3"></div>
+    </section>
+
+    <section class="card">
+      <h2>Audit trail</h2>
+      <div class="actions">
+        <button type="button" id="load-audit" class="ghost small-btn">Load recent events</button>
+        <a id="audit-export" class="button ghost small-btn" href="/api/audit/export">Export JSON</a>
+      </div>
+      <div id="audit-view" class="mt-3"></div>
+    </section>
+
+    <section class="card">
+      <h2>Batch jobs</h2>
+      <form id="batch-form">
+        <label><span>Analyses JSON array (max 100)</span><textarea name="analyses" rows="6" placeholder='[{"city":"Los Angeles","state":"CA","intended_use":"ADU"}]'></textarea></label>
+        <button type="submit" class="small-btn mt-2">Queue batch</button>
+      </form>
+      <label class="mt-3"><span>Job ID</span><input id="job-id" placeholder="1"></label>
+      <button type="button" id="load-job" class="ghost small-btn mt-2">Check status</button>
+      <div id="job-view" class="mt-3"></div>
+    </section>
+  </div>
+</main>
+<footer class="footer"><div class="footer-inner"><span>ZoningIQ&trade; · internal operations · not indexed</span><span>Version 2.1.0</span></div></footer>
+<script src="/static/console.js"></script>
+</body>
+</html>

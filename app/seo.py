@@ -160,10 +160,6 @@ def sitemap_xml(db: Session) -> str:
         (f"{site_root()}/", today, "daily"),
         (f"{site_root()}/law/changes", today, "weekly"),
     ]
-    jurisdictions = db.query(Jurisdiction).order_by(Jurisdiction.slug).all()
-    for row in jurisdictions:
-        checked = row.checked_at.date().isoformat() if row.checked_at else today
-        entries.append((f"{site_root()}/api/jurisdictions/{row.slug}", checked, "weekly"))
     changes = db.query(OrdinanceChange).order_by(OrdinanceChange.changed_on.desc()).limit(50).all()
     for change in changes:
         checked = change.checked_at.date().isoformat() if change.checked_at else today

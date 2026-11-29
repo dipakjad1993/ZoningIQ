@@ -3,105 +3,123 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ZoningIQ - what can I actually build here?</title>
+<title>ZoningIQ — what can I actually build here?</title>
 <meta name="description" content="Parcel-level zoning and entitlement feasibility. Address in, cited answer out: permitted uses, setbacks, FAR, ADU eligibility, fees and code changes with effective dates and verification classes.">
+<meta name="theme-color" content="#1d4ed8">
 <link rel="canonical" href="/">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 <meta property="og:type" content="website">
-<meta property="og:title" content="ZoningIQ - what can I actually build here?">
-<meta property="og:description" content="Address in. Cited answer out. Captured snapshots, never real-time.">
-<meta name="twitter:card" content="summary">
+<meta property="og:site_name" content="ZoningIQ">
+<meta property="og:title" content="ZoningIQ — what can I actually build here?">
+<meta property="og:description" content="Address in. Cited answer out. Captured snapshots, effective dates, verification classes. Never real-time.">
+<meta property="og:url" content="/">
+<meta property="og:image" content="/static/og-image.svg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="/static/og-image.svg">
+<link rel="preload" href="/static/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <header class="topbar">
-  <div class="logo">ZoningIQ&trade;</div>
-  <div class="tagline">Parcel-level zoning &amp; entitlement feasibility</div>
-  <a class="doclink" href="/docs" target="_blank">API docs</a>
+  <a class="brand" href="/">ZoningIQ&trade;</a>
+  <span class="tagline">Parcel-level zoning &amp; entitlement feasibility</span>
+  <nav class="topnav" aria-label="Primary">
+    <a href="/" aria-current="page"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-home"/></svg>Analyze</a>
+    <a href="/law/changes"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-file"/></svg>Law changes</a>
+    <a href="/api/jurisdictions"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-layers"/></svg>Jurisdictions</a>
+    <a href="/console"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-shield"/></svg>Console</a>
+    <a href="/#method"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-info"/></svg>Method</a>
+    <a href="/docs"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-external"/></svg>Docs</a>
+    <a href="/api/health"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-activity"/></svg>Health</a>
+  </nav>
 </header>
 
-<main>
+<main id="main" class="main">
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href="/">Home</a><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons.svg#i-chevron"/></svg><span aria-current="page">New analysis</span>
+  </nav>
+
   <section class="hero">
     <h1>What can I actually build here?</h1>
     <p>Address in. Cited answer out. Every claim carries a source, an effective date, a checked-at timestamp and a verification class. Captured snapshots, never real-time.</p>
+    <div class="hero-actions">
+      <button type="button" id="demo-btn" class="ghost"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-file"/></svg>Load demo</button>
+      <button type="button" id="palette-btn" class="ghost"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-command"/></svg>Commands <kbd>Ctrl K</kbd></button>
+    </div>
   </section>
 
-  <section class="card">
-    <form id="analyze-form">
-      <div class="grid">
-        <label>Street address <input name="address" list="opt-address" value="200 N Spring St" placeholder="200 N Spring St" autocomplete="off"></label>
-        <label>City <input name="city" list="opt-city" value="Los Angeles" placeholder="Los Angeles"></label>
-        <label>State <input name="state" list="opt-state" value="CA" placeholder="CA" maxlength="2"></label>
-        <label>APN / parcel ID <input name="apn" list="opt-apn" value="DEMO-LA-001" placeholder="DEMO-LA-001"></label>
-        <label>Jurisdiction override <input name="jurisdiction" list="opt-jurisdiction" value="Los Angeles" placeholder="Los Angeles"></label>
-        <label>Zone override <input name="zone_code_override" list="opt-zone" value="R1" placeholder="R1"></label>
-        <label>As-of date <input name="as_of" list="opt-asof" value="2026-11-29" placeholder="2026-11-29" pattern="\d{4}-\d{2}-\d{2}"></label>
-      </div>
-      <datalist id="opt-address">
-        <option value="200 N Spring St"></option>
-        <option value="1 Dr Carlton B Goodlett Pl"></option>
-        <option value="1 Frank H Ogawa Plz"></option>
-      </datalist>
-      <datalist id="opt-city">
-        <option value="Los Angeles"></option>
-        <option value="San Francisco"></option>
-        <option value="Oakland"></option>
-      </datalist>
-      <datalist id="opt-state">
-        <option value="CA"></option>
-      </datalist>
-      <datalist id="opt-apn">
-        <option value="DEMO-LA-001"></option>
-        <option value="DEMO-SF-001"></option>
-        <option value="DEMO-OAK-001"></option>
-      </datalist>
-      <datalist id="opt-jurisdiction">
-        <option value="Los Angeles"></option>
-        <option value="San Francisco"></option>
-        <option value="Oakland"></option>
-      </datalist>
-      <datalist id="opt-zone">
-        <option value="R1"></option>
-        <option value="R2"></option>
-      </datalist>
-      <datalist id="opt-asof">
-        <option value="2026-11-29"></option>
-        <option value="2027-01-01"></option>
-        <option value="2027-06-01"></option>
-      </datalist>
-      <div class="grid">
-        <label>Intended use
-          <select name="intended_use">
-            <option selected>ADU</option><option>JADU</option><option>Duplex</option><option>Triplex</option>
-            <option>Short-term rental</option><option>Addition</option>
-            <option>Home office</option><option>Accessory structure</option>
-          </select>
-        </label>
-        <label>Proposed structure
-          <select name="proposed_structure">
-            <option value="detached_adu" selected>Detached ADU</option>
-            <option value="attached_adu">Attached ADU</option>
-            <option value="addition">Addition</option>
-            <option value="duplex">Duplex</option>
-            <option value="triplex">Triplex</option>
-            <option value="accessory_structure">Accessory structure</option>
-            <option value="home_office">Home office</option>
-            <option value="other">Other</option>
-          </select>
-        </label>
-      </div>
-      <details open>
-        <summary>Proposed scope &amp; agent claims (optional)</summary>
+  <section class="card workspace" id="workspace" aria-label="Feasibility analysis form">
+    <form id="analyze-form" novalidate>
+      <ol class="steps" id="steps" aria-label="Form steps">
+        <li data-step-indicator="0" data-active><span class="n">1</span> Location</li>
+        <li data-step-indicator="1"><span class="n">2</span> Intent</li>
+        <li data-step-indicator="2"><span class="n">3</span> Scope</li>
+      </ol>
+
+      <fieldset class="step" data-step="0">
+        <legend>Where is the parcel?</legend>
+        <p class="step-hint">Use an address, an assessor parcel number, or both. Fields are optional except city and state.</p>
         <div class="grid">
-          <label>Proposed sf <input type="number" name="proposed_sf" list="opt-proposed-sf" value="900" step="any"></label>
-          <label>Stories <input type="number" name="stories" list="opt-stories" value="1" step="any"></label>
-          <label>Height ft <input type="number" name="height_ft" list="opt-height" value="16" step="any"></label>
-          <label>Lot area sf <input type="number" name="lot_area_sf" list="opt-lot-area" value="5200" step="any"></label>
-          <label>Lot width ft <input type="number" name="lot_width_ft" list="opt-width" value="50" step="any"></label>
-          <label>Lot depth ft <input type="number" name="lot_depth_ft" list="opt-depth" value="104" step="any"></label>
-          <label>Front setback ft <input type="number" name="front_setback_ft" list="opt-front" value="20" step="any"></label>
-          <label>Side setback ft <input type="number" name="side_setback_ft" list="opt-side" value="4" step="any"></label>
-          <label>Rear setback ft <input type="number" name="rear_setback_ft" list="opt-rear" value="4" step="any"></label>
-          <label>Existing primary sf <input type="number" name="existing_primary_sf" list="opt-primary" value="1600" step="any"></label>
+          <label><span>Street address</span><input name="address" list="opt-address" placeholder="200 N Spring St" autocomplete="off"></label>
+          <label><span>City</span><input name="city" list="opt-city" placeholder="Los Angeles" required></label>
+          <label><span>State</span><input name="state" list="opt-state" placeholder="CA" maxlength="2" required></label>
+          <label><span>APN / parcel ID</span><input name="apn" list="opt-apn" placeholder="DEMO-LA-001" autocomplete="off"></label>
+          <label><span>Jurisdiction override</span><input name="jurisdiction" list="opt-jurisdiction" placeholder="Los Angeles"></label>
+          <label><span>As-of date</span><input name="as_of" list="opt-asof" placeholder="YYYY-MM-DD" pattern="\d{4}-\d{2}-\d{2}" inputmode="numeric"></label>
+        </div>
+        <datalist id="opt-address"><option value="200 N Spring St"></option><option value="1 Dr Carlton B Goodlett Pl"></option><option value="1 Frank H Ogawa Plz"></option></datalist>
+        <datalist id="opt-city"><option value="Los Angeles"></option><option value="San Francisco"></option><option value="Oakland"></option></datalist>
+        <datalist id="opt-state"><option value="CA"></option></datalist>
+        <datalist id="opt-apn"><option value="DEMO-LA-001"></option><option value="DEMO-SF-001"></option><option value="DEMO-OAK-001"></option></datalist>
+        <datalist id="opt-jurisdiction"><option value="Los Angeles"></option><option value="San Francisco"></option><option value="Oakland"></option></datalist>
+        <datalist id="opt-asof"><option value="2026-11-29"></option><option value="2027-01-01"></option><option value="2027-06-01"></option></datalist>
+      </fieldset>
+
+      <fieldset class="step" data-step="1" hidden>
+        <legend>What do you want to do?</legend>
+        <p class="step-hint">Pick the use and the structure you have in mind.</p>
+        <div class="grid">
+          <label><span>Intended use</span>
+            <select name="intended_use" required>
+              <option value="">Choose a use…</option>
+              <option>ADU</option><option>JADU</option><option>Duplex</option><option>Triplex</option>
+              <option>Short-term rental</option><option>Addition</option>
+              <option>Home office</option><option>Accessory structure</option>
+            </select>
+          </label>
+          <label><span>Proposed structure</span>
+            <select name="proposed_structure">
+              <option value="">Choose a structure…</option>
+              <option value="detached_adu">Detached ADU</option>
+              <option value="attached_adu">Attached ADU</option>
+              <option value="addition">Addition</option>
+              <option value="duplex">Duplex</option>
+              <option value="triplex">Triplex</option>
+              <option value="accessory_structure">Accessory structure</option>
+              <option value="home_office">Home office</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset class="step" data-step="2" hidden>
+        <legend>Proposed scope &amp; agent claims</legend>
+        <p class="step-hint">Optional. Supplying dimensions activates setback, FAR, coverage and height tests.</p>
+        <div class="grid">
+          <label><span>Proposed sf</span><input type="number" name="proposed_sf" list="opt-proposed-sf" placeholder="900" step="any"></label>
+          <label><span>Stories</span><input type="number" name="stories" list="opt-stories" placeholder="1" step="any"></label>
+          <label><span>Height <span class="field-unit">ft</span></span><input type="number" name="height_ft" list="opt-height" placeholder="16" step="any"></label>
+          <label><span>Lot area <span class="field-unit">sf</span></span><input type="number" name="lot_area_sf" list="opt-lot-area" placeholder="5200" step="any"></label>
+          <label><span>Lot width <span class="field-unit">ft</span></span><input type="number" name="lot_width_ft" list="opt-width" placeholder="50" step="any"></label>
+          <label><span>Lot depth <span class="field-unit">ft</span></span><input type="number" name="lot_depth_ft" list="opt-depth" placeholder="104" step="any"></label>
+          <label><span>Front setback <span class="field-unit">ft</span></span><input type="number" name="front_setback_ft" list="opt-front" placeholder="20" step="any"></label>
+          <label><span>Side setback <span class="field-unit">ft</span></span><input type="number" name="side_setback_ft" list="opt-side" placeholder="4" step="any"></label>
+          <label><span>Rear setback <span class="field-unit">ft</span></span><input type="number" name="rear_setback_ft" list="opt-rear" placeholder="4" step="any"></label>
+          <label><span>Existing primary <span class="field-unit">sf</span></span><input type="number" name="existing_primary_sf" list="opt-primary" placeholder="1600" step="any"></label>
         </div>
         <datalist id="opt-proposed-sf"><option value="600"></option><option value="800"></option><option value="900"></option><option value="1200"></option></datalist>
         <datalist id="opt-stories"><option value="1"></option><option value="2"></option><option value="3"></option></datalist>
@@ -113,9 +131,9 @@
         <datalist id="opt-side"><option value="0"></option><option value="4"></option><option value="5"></option></datalist>
         <datalist id="opt-rear"><option value="0"></option><option value="4"></option><option value="15"></option></datalist>
         <datalist id="opt-primary"><option value="1200"></option><option value="1600"></option><option value="2000"></option></datalist>
-        <label>Agent claims - pick a preset to add a line
+        <label class="mt-3"><span>Agent claims — pick a preset to add a line</span>
           <select id="claim-preset">
-            <option value="">-- choose a claim --</option>
+            <option value="">Choose a claim…</option>
             <option value="You can definitely add an ADU and rent it on Airbnb.">You can definitely add an ADU and rent it on Airbnb.</option>
             <option value="You can add an ADU no problem.">You can add an ADU no problem.</option>
             <option value="The setback is only 4 feet so it fits.">The setback is only 4 feet so it fits.</option>
@@ -124,61 +142,110 @@
             <option value="Short-term rental is allowed by right.">Short-term rental is allowed by right.</option>
           </select>
         </label>
-        <label>Agent claims (one per line)<textarea name="agent_claims" rows="3" placeholder="&quot;You can add an ADU no problem&quot;">You can definitely add an ADU and rent it on Airbnb.</textarea></label>
-      </details>
+        <label class="mt-3"><span>Agent claims (one per line)</span><textarea name="agent_claims" rows="3" placeholder="&quot;You can add an ADU no problem&quot;"></textarea></label>
+      </fieldset>
+
       <div class="actions">
-        <button type="submit" id="run-btn">Run feasibility analysis</button>
-        <button type="button" id="demo-btn" class="ghost">Load demo</button>
+        <button type="button" id="back-btn" class="ghost" hidden>Back</button>
+        <button type="button" id="next-btn">Next step <svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-arrow"/></svg></button>
+        <button type="submit" id="run-btn" hidden>Run feasibility analysis</button>
+        <span class="spacer"></span>
+        <span class="small" id="step-count">Step 1 of 3</span>
       </div>
     </form>
     <div id="error" class="error" role="alert" aria-live="assertive" hidden></div>
   </section>
 
-  <section id="progress" class="card" hidden>
+  <section id="status" class="card" hidden aria-live="polite">
     <div class="progress-head">
       <div><span class="eyebrow">Analysis running</span> <strong id="elapsed">0.00s</strong></div>
-      <div class="muted" id="progress-status" aria-live="polite">Starting request...</div>
+      <div class="muted" id="progress-status">Starting request…</div>
     </div>
-    <div class="progressbar" role="progressbar" aria-label="Analysis progress"><div id="progress-fill"></div></div>
-    <div class="muted">Waiting on the server. Per-function timings below are measured during the request and shown after completion.</div>
-    <ol id="stage-list" class="stages"></ol>
+    <div class="progressbar" role="progressbar" aria-label="Analysis progress"><div id="progress-fill" class="waiting"></div></div>
+    <p class="muted">Server stage timings are measured during the request and shown after completion.</p>
+    <ul id="status-log" class="status-log"></ul>
   </section>
 
-  <section id="results" class="card" hidden>
+  <section id="results" class="card" hidden aria-labelledby="results-title">
+    <h2 id="results-title" class="visually-hidden">Analysis results</h2>
     <div class="results-head">
-      <div>
-        <div class="eyebrow">Feasibility score</div>
-        <div class="score"><span id="score">--</span><small>/100</small></div>
-        <div id="score-label" class="muted"></div>
+      <div class="score-block">
+        <svg class="gauge" id="gauge" viewBox="0 0 132 76" role="img" aria-label="Feasibility score gauge"></svg>
+        <div>
+          <div class="eyebrow">Feasibility score</div>
+          <div class="score"><span id="score">--</span><small>/100</small></div>
+          <div id="score-label" class="muted"></div>
+        </div>
       </div>
       <div class="bandbox">
         <div class="eyebrow">Screening band (not a probability)</div>
-        <div id="band" class="band"></div>
+        <div id="band" class="band">--</div>
         <div id="parcel-line" class="muted"></div>
         <div class="report-links">
-          <a id="report-link" href="#" target="_blank" rel="noopener noreferrer">One-page sheet</a>
+          <a id="report-link" href="#" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-file"/></svg> One-page sheet</a>
           <button id="print-btn" class="ghost small-btn">Print / save PDF</button>
+        </div>
+        <div class="share-row">
+          <button id="share-btn" class="ghost small-btn"><svg class="icon" aria-hidden="true"><use href="/static/icons.svg#i-link"/></svg> Copy shareable link</button>
         </div>
       </div>
     </div>
+
     <div class="callout"><strong>Total backend time:</strong> <span id="total-time">--</span> <span class="muted" id="client-time"></span></div>
     <div id="gaps" class="callout warn" hidden></div>
-    <div id="envelope" class="callout"></div>
+    <div class="envelope-card card mb-0">
+      <svg id="envelope-diagram" class="envelope-diagram" viewBox="0 0 240 150" role="img" aria-label="Parcel and buildable envelope diagram"></svg>
+      <div class="envelope-copy">
+        <div class="eyebrow">Buildable envelope</div>
+        <div id="envelope" class="callout compact"></div>
+      </div>
+    </div>
+
+    <details id="compare-box" class="compare-box">
+      <summary>Compare another as-of date</summary>
+      <div class="grid mt-3">
+        <label><span>Other as-of date</span><input id="compare-asof" placeholder="2027-06-01" pattern="\d{4}-\d{2}-\d{2}"></label>
+        <button type="button" id="compare-btn" class="align-end">Run comparison</button>
+      </div>
+      <div id="compare-result" class="compare-result" aria-live="polite"></div>
+    </details>
+
     <nav class="tabs" id="tabs" role="tablist" aria-label="Analysis sections">
-      <button data-tab="use" class="active" role="tab" aria-selected="true" aria-controls="panel-use" id="tab-use">Use matrix</button>
-      <button data-tab="geometry" role="tab" aria-selected="false" aria-controls="panel-geometry" id="tab-geometry">Geometry</button>
-      <button data-tab="adu" role="tab" aria-selected="false" aria-controls="panel-adu" id="tab-adu">ADU / eligibility</button>
-      <button data-tab="precedent" role="tab" aria-selected="false" aria-controls="panel-precedent" id="tab-precedent">Precedent</button>
-      <button data-tab="permits" role="tab" aria-selected="false" aria-controls="panel-permits" id="tab-permits">Permits</button>
-      <button data-tab="changes" role="tab" aria-selected="false" aria-controls="panel-changes" id="tab-changes">Code watch</button>
-      <button data-tab="claims" role="tab" aria-selected="false" aria-controls="panel-claims" id="tab-claims">Claim check</button>
-      <button data-tab="sources" role="tab" aria-selected="false" aria-controls="panel-sources" id="tab-sources">Sources</button>
-      <button data-tab="backend" role="tab" aria-selected="false" aria-controls="panel-backend" id="tab-backend">Backend</button>
+      <button data-tab="use" class="active" role="tab" aria-selected="true" tabindex="0" aria-controls="panel-use" id="tab-use">Use matrix</button>
+      <button data-tab="geometry" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-geometry" id="tab-geometry">Geometry</button>
+      <button data-tab="adu" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-adu" id="tab-adu">ADU / eligibility</button>
+      <button data-tab="precedent" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-precedent" id="tab-precedent">Precedent</button>
+      <button data-tab="permits" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-permits" id="tab-permits">Permits</button>
+      <button data-tab="changes" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-changes" id="tab-changes">Code watch</button>
+      <button data-tab="claims" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-claims" id="tab-claims">Claim check</button>
+      <button data-tab="sources" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-sources" id="tab-sources">Sources</button>
+      <button data-tab="backend" role="tab" aria-selected="false" tabindex="-1" aria-controls="panel-backend" id="tab-backend">Backend</button>
     </nav>
     <div id="panels"></div>
     <details class="disclaimers"><summary>Verification &amp; disclaimers</summary><ul id="disclaimers"></ul></details>
   </section>
+
+  <section id="method" class="card" aria-labelledby="method-title">
+    <h2 id="method-title">Method</h2>
+    <p class="muted">Captured snapshots with effective dates and checked-at timestamps. Not real-time. Not legal advice.</p>
+    <p class="muted">The screening band is heuristic. See the <a href="/law/changes">law change register</a> and the <a href="/docs">API documentation</a> for provenance details.</p>
+  </section>
 </main>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <span>ZoningIQ&trade; · research aid, not legal advice · <a href="/api/health">health</a> · <a href="/sitemap.xml">sitemap</a></span>
+    <span>Version <span id="app-version">2.1.0</span></span>
+  </div>
+</footer>
+
+<div id="palette" class="command-palette" hidden>
+  <div class="palette-backdrop" data-close-palette></div>
+  <div class="palette-panel" role="dialog" aria-modal="true" aria-label="Command palette">
+    <input id="palette-input" type="search" placeholder="Search actions…" autocomplete="off" aria-label="Search actions">
+    <ul id="palette-results" class="palette-results" role="listbox"></ul>
+  </div>
+</div>
 <script src="/static/app.js"></script>
 </body>
 </html>

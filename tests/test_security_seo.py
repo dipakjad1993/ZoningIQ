@@ -174,3 +174,32 @@ def test_parcel_timeline_endpoint():
     body = client.get(f"/api/timeline/{result['id']}").json()
     kinds = {event["type"] for event in body["events"]}
     assert {"ordinance", "permit"}.issubset(kinds)
+
+
+def test_streaming_analysis_emits_real_stage_events():
+    payload = {
+        "address": "200 N Spring St",
+        "city": "Los Angeles",
+        "state": "CA",
+        "apn": "DEMO-LA-001",
+        "intended_use": "ADU",
+    }
+    with client.stream("POST", "/api/analyze/stream", json=payload) as response:
+        body = "".join(response.iter_text())
+    assert response.status_code == 200
+    assert body.count("event: stage") >= 2
+    assert "event: result" in body
+    assert "event: end" in body
+
+
+def test_console_page_is_served_with_shared_styles():
+    page = client.get("/console").text
+    assert "Enterprise console" in page
+    assert "/static/tokens.css" in page
+    assert "/static/console.js" in page
+
+
+def test_sitemap_excludes_robots_disallowed_api_paths():
+    sitemap = client.get("/sitemap.xml").text
+    assert "/api/jurisdictions/" not in sitemap
+    assert "/law/changes" in sitemap

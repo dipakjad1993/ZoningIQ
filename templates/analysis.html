@@ -5,77 +5,82 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ result.request.address or result.request.apn or 'Parcel' }}: can I build this? | ZoningIQ</title>
 <meta name="description" content="{{ result.buildable_envelope_summary | truncate(155) }}">
+<meta name="theme-color" content="#1d4ed8">
 <link rel="canonical" href="{{ canonical_url }}">
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
 <meta property="og:type" content="website">
 <meta property="og:url" content="{{ canonical_url }}">
 <meta property="og:site_name" content="ZoningIQ">
 <meta property="og:title" content="ZoningIQ screening: {{ result.request.intended_use }} in {{ result.code_resolver.jurisdiction or 'unsupported jurisdiction' }}">
 <meta property="og:description" content="Score {{ '%.0f'|format(score) }} of 100. Cited, date-stamped, honest about gaps.">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="/static/og-image.svg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="/static/og-image.svg">
 {% if noindex %}<meta name="robots" content="noindex,nofollow,noarchive">{% else %}<meta name="robots" content="index,follow">{% endif %}
-<script type="application/ld+json">{{ json_ld | safe }}</script>
-<style nonce="{{ nonce }}">
-  body{font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#12203a;background:#f6f8fc;margin:0;line-height:1.5}
-  main{max-width:960px;margin:0 auto;padding:28px 20px 60px}
-  header{background:#fff;border-bottom:1px solid #e2e8f0;padding:14px 28px;display:flex;gap:16px;align-items:center}
-  .brand{font-weight:800;color:#1d4ed8;font-size:19px}
-  h1{font-size:28px;letter-spacing:-.5px;margin:0 0 8px}
-  h2{font-size:15px;text-transform:uppercase;letter-spacing:.5px;color:#475569;margin:24px 0 8px;border-bottom:1px solid #e2e8f0}
-  .card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:20px;margin-bottom:16px}
-  .answer{font-size:18px;font-weight:600}
-  .score{font-size:46px;font-weight:800;color:#1d4ed8;line-height:1}
-  .muted{color:#64748b;font-size:12px}
-  .pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:700}
-  .verified,.live,.fits,.permitted{background:#dcfce7;color:#166534}
-  .snapshot,.needs_variance,.conditional{background:#fef3c7;color:#92400e}
-  .stale_pending_review,.does_not_fit,.prohibited{background:#fee2e2;color:#991b1b}
-  .illustrative,.unknown,.superseded{background:#e2e8f0;color:#475569}
-  table{width:100%;border-collapse:collapse}
-  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid #e2e8f0;vertical-align:top}
-  th{font-size:11px;text-transform:uppercase;color:#64748b}
-  .callout{background:#f8fafc;border-left:3px solid #1d4ed8;padding:10px 12px;margin:10px 0}
-  .warn{background:#fffbeb;border-left-color:#d97706}
-  a{color:#1d4ed8}
-</style>
+<script type="application/ld+json" nonce="{{ nonce }}">{{ json_ld | safe }}</script>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
-<header><div class="brand">ZoningIQ&trade;</div><div class="muted">Parcel-level zoning &amp; entitlement feasibility</div><a style="margin-left:auto" href="/docs">API docs</a></header>
-<main>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="topbar">
+  <a class="brand" href="/">ZoningIQ&trade;</a>
+  <span class="tagline">Parcel-level zoning &amp; entitlement feasibility</span>
+  <nav class="topnav" aria-label="Primary">
+    <a href="/"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-home"/></svg>Analyze</a>
+    <a href="/law/changes"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-file"/></svg>Law changes</a>
+    <a href="/api/jurisdictions"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-layers"/></svg>Jurisdictions</a>
+    <a href="/console"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-shield"/></svg>Console</a>
+    <a href="/#method"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-info"/></svg>Method</a>
+    <a href="/docs"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-external"/></svg>Docs</a>
+    <a href="/api/health"><svg class="icon nav-icon" aria-hidden="true"><use href="/static/icons.svg#i-activity"/></svg>Health</a>
+  </nav>
+</header>
+<main id="main" class="main">
+  <nav class="breadcrumb" aria-label="Breadcrumb">
+    <a href="/">Home</a><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons.svg#i-chevron"/></svg>
+    <a href="/api/jurisdictions">{{ result.code_resolver.jurisdiction or 'Jurisdiction' }}</a><svg class="icon icon-sm" aria-hidden="true"><use href="/static/icons.svg#i-chevron"/></svg>
+    <span aria-current="page">Analysis {{ result.id }}</span>
+  </nav>
   <article>
     <h1>Can I build {{ result.request.intended_use }} at {{ result.request.address or result.request.apn or 'this parcel' }}?</h1>
-    <div class="muted">Evaluated as of {{ result.as_of }} &middot; generated {{ generated_at }} &middot; v{{ result.version }}</div>
+    <p class="muted">Evaluated as of {{ result.as_of }} · generated {{ generated_at }} · v{{ result.version }}</p>
     <section class="card">
       <p class="answer">{{ result.buildable_envelope_summary }}</p>
       <div class="score">{{ '%.0f'|format(score) }}<small class="muted"> /100</small></div>
-      <p class="muted">Heuristic band {{ '%.0f'|format(result.scoring.band_low) }}&ndash;{{ '%.0f'|format(result.scoring.band_high) }}. {{ result.scoring.band_kind }}.</p>
+      <p class="muted">Heuristic band {{ '%.0f'|format(result.scoring.band_low) }}–{{ '%.0f'|format(result.scoring.band_high) }}. {{ result.scoring.band_kind }}.</p>
       <div class="callout">{{ result.variance_risk_brief }}</div>
       {% if result.code_resolver.data_gaps %}<div class="callout warn"><strong>Data gaps:</strong> {{ result.code_resolver.data_gaps | join(' ') }}</div>{% endif %}
+      <div class="share-row noprint">
+        <button type="button" id="copy-web-link" class="ghost small-btn">Copy shareable link</button>
+        <a class="ghost small-btn button" href="/api/report/{{ result.id }}">One-page sheet</a>
+      </div>
     </section>
 
     <section class="card">
       <h2>Verified facts</h2>
-      <table><tr><th>Fact</th><th>Section</th><th>Effective</th><th>Checked</th><th>Status</th></tr>
+      <div class="table-wrap"><table><thead><tr><th>Fact</th><th>Section</th><th>Effective</th><th>Checked</th><th>Status</th></tr></thead><tbody>
       {% for c in result.sources %}
-      <tr><td>{{ c.label }}{% if c.source_url %} <a href="{{ c.source_url }}" rel="nofollow noopener">source</a>{% endif %}</td><td>{{ c.section or '&mdash;' }}</td><td>{{ c.effective_date or '&mdash;' }}</td><td>{{ c.checked_at or '&mdash;' }}</td><td><span class="pill {{ c.verification }}">{{ c.verification }}</span></td></tr>
+      <tr><td>{{ c.label }}{% if c.source_url %} <a href="{{ c.source_url }}" rel="nofollow noopener">source</a>{% endif %}</td><td class="mono">{{ c.section or '—' }}</td><td>{{ c.effective_date or '—' }}</td><td class="small">{{ c.checked_at or '—' }}</td><td><span class="pill {{ c.verification }}">{{ c.verification }}</span></td></tr>
       {% endfor %}
-      </table>
+      </tbody></table></div>
     </section>
 
     <section class="card">
       <h2>Geometry</h2>
-      <table><tr><th>Dimension</th><th>Limit</th><th>Proposed</th><th>Result</th></tr>
+      <div class="table-wrap"><table><thead><tr><th>Dimension</th><th>Limit</th><th>Proposed</th><th>Result</th></tr></thead><tbody>
       {% for c in result.geometry.checks %}<tr><td>{{ c.dimension }}</td><td>{{ c.limit }}</td><td>{{ c.proposed }}</td><td><span class="pill {{ c.verdict }}">{{ c.verdict | replace('_',' ') }}</span></td></tr>{% endfor %}
-      </table>
+      </tbody></table></div>
     </section>
 
     <section class="card">
       <h2>Code changes affecting this as-of date</h2>
       {% for change in result.change_watcher.changes %}
-      <div class="callout {% if not change.in_effect_on_as_of %}warn{% endif %}"><strong>{{ change.title }}</strong> &mdash; {{ change.status }}, effective {{ change.effective_on or 'unknown' }}. {{ change.summary or '' }}</div>
+      <div class="callout {% if not change.in_effect_on_as_of %}warn{% endif %}"><strong>{{ change.title }}</strong> — {{ change.status }}, effective {{ change.effective_on or 'unknown' }}. {{ change.summary or '' }}</div>
       {% else %}<p class="muted">No matching code changes.</p>{% endfor %}
     </section>
 
-    <section class="card">
+    <section class="card" id="method">
       <h2>Method and limitations</h2>
       <p class="muted">{{ result.scoring.method }}</p>
       <p class="muted">{{ result.precedent.method }}</p>
@@ -84,5 +89,11 @@
     </section>
   </article>
 </main>
+<footer class="footer"><div class="footer-inner"><span>ZoningIQ&trade; · research aid, not legal advice</span><span>Version {{ result.version }}</span></div></footer>
+<script nonce="{{ nonce }}">
+document.getElementById('copy-web-link').addEventListener('click', function () {
+  if (navigator.clipboard) navigator.clipboard.writeText(location.href);
+});
+</script>
 </body>
 </html>

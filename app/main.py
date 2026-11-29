@@ -1,12 +1,21 @@
 from __future__ import annotations
 
+import json
 import logging
+import queue
+import threading
 from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import (
+    HTMLResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -31,6 +40,7 @@ from app.models import (
 from app.provenance import sha256_text, utcnow
 from app.schemas import AnalysisRequest, AnalysisResult
 from app.security import (
+    audit,
     authenticate,
     issue_api_key,
     record_audit,
@@ -184,6 +194,11 @@ def _audit(request: Request, event: str, detail: dict[str, Any]) -> str:
 @app.get("/", include_in_schema=False)
 def index() -> Any:
     return HTMLResponse((ROOT / "static" / "index.html").read_text(encoding="utf-8"))
+
+
+@app.get("/console", include_in_schema=False)
+def console() -> Any:
+    return HTMLResponse((ROOT / "static" / "console.html").read_text(encoding="utf-8"))
 
 
 @app.get("/robots.txt", include_in_schema=False)
@@ -451,6 +466,61 @@ def analyze(
         db.commit()
     _audit(request, "analysis.created", {"id": result.id, "score": result.scoring.score})
     return result
+
+
+@app.post("/api/analyze/stream")
+def analyze_stream(
+    payload: AnalysisRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    caller: str = Depends(analyzer),
+):
+    events: queue.Queue[dict[str, Any]] = queue.Queue()
+
+    def emit(event: str, **data: Any) -> None:
+        events.put({"event": event, **data})
+
+    def progress(state: str, name: str, ms: float | None) -> None:
+        emit("stage", state=state, name=name, ms=ms)
+
+    def work() -> None:
+        try:
+            with SessionLocal() as worker_db:
+                result = run(
+                    worker_db,
+                    payload,
+                    principal=caller,
+                    request_id=getattr(request.state, "request_id", None),
+                    progress=progress,
+                )
+                audit(request, "analysis.stream_created", {"id": result.id, "score": result.scoring.score})
+                emit("result", result=json.loads(result.model_dump_json()))
+        except Exception as exc:
+            logger.warning("Streaming analysis failed: %s: %s", type(exc).__name__, exc)
+            emit("error", detail=str(exc)[:300] or type(exc).__name__)
+        finally:
+            emit("end")
+
+    threading.Thread(target=work, daemon=True, name="zoningiq-stream").start()
+
+    def generator():
+        while True:
+            try:
+                event = events.get(timeout=120)
+            except queue.Empty:
+                yield 'event: error\ndata: {"detail":"Analysis timed out"}\n\n'
+                return
+            kind = event.pop("event")
+            data = json.dumps(event)
+            yield f"event: {kind}\ndata: {data}\n\n"
+            if kind == "end":
+                return
+
+    return StreamingResponse(
+        generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 def _process_batch(job_id: int, requests: list[AnalysisRequest], caller: str) -> None:

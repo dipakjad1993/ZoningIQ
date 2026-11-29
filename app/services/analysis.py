@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from datetime import date
 from typing import Any
 
@@ -154,20 +155,28 @@ def _fact_atoms(db: Session, result: AnalysisResult, analysis_id: int) -> None:
     db.commit()
 
 
+ProgressCallback = Callable[[str, str, float | None], None]
+
+
 def run(
     db: Session,
     request: AnalysisRequest,
     *,
     principal: str | None = None,
     request_id: str | None = None,
+    progress: ProgressCallback | None = None,
 ) -> AnalysisResult:
     started = time.perf_counter()
     timing: dict[str, float] = {}
 
     def timed(name: str, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        if progress:
+            progress("start", name, None)
         begin = time.perf_counter()
         value = fn(*args, **kwargs)
         timing[name] = round((time.perf_counter() - begin) * 1000, 2)
+        if progress:
+            progress("done", name, timing[name])
         return value
 
     as_of = request.as_of or date.today().isoformat()
@@ -237,6 +246,8 @@ def run(
     use_slug = slugify(request.intended_use)
     slug = f"{jurisdiction_slug}-{zone_slug}-{use_slug}"
 
+    if progress:
+        progress("start", "persistence", None)
     persist_begin = time.perf_counter()
     record = Analysis(
         request_json=request.model_dump(mode="json"),
@@ -254,6 +265,8 @@ def run(
     result.id = record.id
     _fact_atoms(db, result, record.id)
     timing["persistence"] = round((time.perf_counter() - persist_begin) * 1000, 2)
+    if progress:
+        progress("done", "persistence", timing["persistence"])
     record.result_json = result.model_dump(mode="json")
     db.commit()
     timing["total"] = round((time.perf_counter() - started) * 1000, 2)
