@@ -1,0 +1,53 @@
+{% extends "info_base.html" %}
+{% block content %}
+<h1>API documentation</h1>
+<p class="muted mt-2">Parcel-level zoning and entitlement feasibility with captured, verifiable provenance. The API returns JSON; the pages linked from the navigation are human-readable views of the same data.</p>
+
+<section class="card">
+  <h2>Quick start</h2>
+  <p class="muted mt-2">Send a scoped API key in the <code>X-API-Key</code> header. A request ID and an optional idempotency key are accepted. Every analysis is stored with cited atoms and an audit entry.</p>
+  <pre class="mt-3"><code>curl -X POST http://127.0.0.1:8000/api/analyze \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $ZI_API_KEY" \
+  -H "Idempotency-Key: parcel-001" \
+  -d '{"address":"200 N Spring St","city":"Los Angeles","state":"CA","apn":"DEMO-LA-001","intended_use":"ADU"}'</code></pre>
+  <p class="muted mt-3">Public endpoints need no key: <a href="/api/health">health</a>, <a href="/api/jurisdictions">jurisdictions</a>, <a href="/law/changes">law changes</a>, <code>/api/facts/{id}</code>, <code>/api/calibration</code>, <code>/robots.txt</code> and <code>/sitemap.xml</code>.</p>
+</section>
+
+<section class="card">
+  <h2>Endpoints</h2>
+  <div class="table-wrap mt-3"><table>
+    <thead><tr><th>Method</th><th>Path</th><th>Purpose</th><th>Scope</th></tr></thead>
+    <tbody>
+      <tr><td class="mono">POST</td><td class="mono">/api/analyze</td><td>Full cited analysis; supports <code>Idempotency-Key</code></td><td>analyze</td></tr>
+      <tr><td class="mono">POST</td><td class="mono">/api/analyze/stream</td><td>Same analysis as SSE with stage events</td><td>analyze</td></tr>
+      <tr><td class="mono">POST</td><td class="mono">/api/analyze/batch</td><td>Queued batch of up to 100 analyses</td><td>analyze</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/analyze/batch/{id}</td><td>Batch status</td><td>read</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/analysis/{id}</td><td>Stored result</td><td>read, owner-scoped</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/report/{id}</td><td>Printable one-page sheet</td><td>read, owner-scoped</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/timeline/{id}</td><td>Ordinance and permit timeline</td><td>read</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/jurisdictions</td><td>Jurisdiction register (see <a href="/jurisdictions">human view</a>)</td><td>public</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/jurisdictions/{slug}</td><td>Zone and law-change detail</td><td>public</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/facts/{id}</td><td>DefinedTerm for a cited fact atom</td><td>public</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/calibration</td><td>Held-out coverage</td><td>public</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/health</td><td>Service health (see <a href="/health">human view</a>)</td><td>public</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/health/law-freshness</td><td>Per-rule captured and checked-at timestamps</td><td>public</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/law/changelog</td><td>Unresolved law changes</td><td>public</td></tr>
+      <tr><td class="mono">POST</td><td class="mono">/api/jobs/law-refresh</td><td>Fetch, hash and diff statutes</td><td>jobs</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/verification-queue</td><td>Pending law reviews</td><td>review</td></tr>
+      <tr><td class="mono">POST</td><td class="mono">/api/verification-queue/{id}/review</td><td>Accept or reject a captured change</td><td>review</td></tr>
+      <tr><td class="mono">POST / GET / DELETE</td><td class="mono">/api/keys</td><td>Issue, list and revoke scoped keys</td><td>keys</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/audit</td><td>Hash-chained audit log</td><td>admin</td></tr>
+      <tr><td class="mono">GET</td><td class="mono">/api/audit/export</td><td>Audit log download</td><td>admin</td></tr>
+      <tr><td class="mono">POST</td><td class="mono">/api/watchlists</td><td>Signed HTTPS webhook subscriptions</td><td>watch</td></tr>
+      <tr><td class="mono">GET / POST</td><td class="mono">/mcp/tools, /mcp/call/{tool}</td><td>Tool listing and invocation</td><td>analyze</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card">
+  <h2>Specification</h2>
+  <p class="muted mt-2">The machine-readable OpenAPI document is available at <a href="/openapi.json">/openapi.json</a>. An interactive Swagger UI is also mounted at <code>/api/docs</code> when the browser permits its external assets.</p>
+  <p class="mt-2">Read the <a href="/method">method</a> for how claims, effective dates and verification classes are produced.</p>
+</section>
+{% endblock %}

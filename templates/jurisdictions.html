@@ -1,0 +1,36 @@
+{% extends "info_base.html" %}
+{% block content %}
+<h1>Jurisdictions</h1>
+<p class="muted mt-2">Covered jurisdictions and the loaded zone districts. Each record carries a code effective date, a checked-at timestamp and a verification class. Captured snapshots only, never real-time.</p>
+
+<section class="card">
+  <h2>Coverage register</h2>
+  <div class="table-wrap mt-3"><table>
+    <thead><tr><th>Jurisdiction</th><th>State</th><th>Zones</th><th>Code effective</th><th>Checked at</th><th>Verification</th></tr></thead>
+    <tbody>
+    {% for j in jurisdictions %}
+      <tr>
+        <td><a href="/jurisdictions/{{ j.slug }}">{{ j.name }}</a></td>
+        <td>{{ j.state }}</td>
+        <td class="mono">{{ j.zones | join(', ') if j.zones else '—' }}</td>
+        <td class="mono">{{ j.code_effective_date or '—' }}</td>
+        <td class="mono small">{{ j.checked_at or '—' }}</td>
+        <td><span class="pill {{ j.verification }}">{{ j.verification }}</span></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">No jurisdictions loaded.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card">
+  <h2>Machine-readable records</h2>
+  <p class="muted mt-2">The same register is available as JSON, along with per-jurisdiction zone and law-change detail.</p>
+  <ul>
+    <li><a href="/api/jurisdictions">GET /api/jurisdictions</a> — full register</li>
+    <li><a href="/api/health">GET /api/health</a> — service health</li>
+    <li><a href="/docs">API documentation</a> — authentication and endpoints</li>
+  </ul>
+</section>
+{% endblock %}

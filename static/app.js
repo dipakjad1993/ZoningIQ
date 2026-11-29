@@ -4,6 +4,7 @@ const results = document.getElementById('results');
 const panels = document.getElementById('panels');
 const statusBox = document.getElementById('status');
 const elapsedEl = document.getElementById('elapsed');
+const phaseEl = document.getElementById('phase');
 const statusEl = document.getElementById('progress-status');
 const fillEl = document.getElementById('progress-fill');
 const statusLog = document.getElementById('status-log');
@@ -151,6 +152,7 @@ function startStatus() {
   statusLog.innerHTML = '';
   addStatus('Requesting analysis from the server…', 'active', icon('activity'));
   const started = performance.now();
+  phaseEl.textContent = 'Analysis running';
   elapsedEl.textContent = '0.00s';
   statusEl.textContent = 'Running. Stage timings appear when the server responds.';
   fillEl.style.width = '12%';
@@ -187,6 +189,7 @@ function stopStatus(started, ok) {
   timerHandle = null;
   fillEl.classList.remove('waiting');
   statusLog.querySelectorAll('li').forEach(li => li.classList.remove('active'));
+  phaseEl.textContent = ok ? 'Analysis complete' : 'Analysis failed';
   if (!ok) addStatus('Request failed. No result was produced.', 'failed', icon('x'));
   fillEl.style.width = ok ? '100%' : '0%';
   statusEl.textContent = ok

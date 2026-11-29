@@ -1,0 +1,54 @@
+{% extends "info_base.html" %}
+{% block content %}
+<h1>{{ jurisdiction.name }}</h1>
+<p class="muted mt-2">{{ jurisdiction.state }} · code effective {{ jurisdiction.codeEffectiveDate or 'unknown' }} · checked {{ record_checked_at or 'unknown' }} · <span class="pill {{ jurisdiction.verification }}">{{ jurisdiction.verification }}</span></p>
+<p class="mt-3"><a href="/?jurisdiction={{ jurisdiction.name | urlencode }}">Run an analysis here</a> · <a href="/api/jurisdictions/{{ jurisdiction.slug }}">JSON record</a> · <a href="/jurisdictions">All jurisdictions</a></p>
+
+<section class="card">
+  <h2>Loaded zone districts</h2>
+  <div class="table-wrap mt-3"><table>
+    <thead><tr><th>Zone</th><th>Name</th><th>FAR</th><th>Height</th><th>Coverage</th><th>Setbacks (F/S/R)</th><th>Effective</th><th>Verification</th></tr></thead>
+    <tbody>
+    {% for zone in zones %}
+      <tr>
+        <td class="mono">{{ zone.code }}</td>
+        <td>{{ zone.name }}</td>
+        <td class="num">{{ zone.max_far if zone.max_far is not none else '—' }}</td>
+        <td class="num">{{ zone.max_height_ft if zone.max_height_ft is not none else '—' }}</td>
+        <td class="num">{{ zone.max_lot_coverage_pct if zone.max_lot_coverage_pct is not none else '—' }}</td>
+        <td class="num">{{ zone.front_setback_ft if zone.front_setback_ft is not none else '—' }} / {{ zone.side_setback_ft if zone.side_setback_ft is not none else '—' }} / {{ zone.rear_setback_ft if zone.rear_setback_ft is not none else '—' }}</td>
+        <td class="mono small">{{ zone.effective_date or '—' }}</td>
+        <td><span class="pill {{ zone.verification }}">{{ zone.verification }}</span></td>
+      </tr>
+    {% else %}
+      <tr><td colspan="8" class="muted">No zone districts loaded.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card">
+  <h2>Captured law changes</h2>
+  <div class="table-wrap mt-3"><table>
+    <thead><tr><th>Change</th><th>Bill</th><th>Effective</th><th>Verification</th><th>Source</th></tr></thead>
+    <tbody>
+    {% for change in law_changes %}
+      <tr>
+        <td>{{ change.title }}</td>
+        <td class="mono">{{ change.bill_number or '—' }}</td>
+        <td class="mono">{{ change.effective_on or '—' }}</td>
+        <td><span class="pill {{ change.verification }}">{{ change.verification }}</span></td>
+        <td>{% if change.source_url %}<a href="{{ change.source_url }}" rel="nofollow noopener">Official source</a>{% else %}—{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="5" class="muted">No captured law changes for this jurisdiction.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card">
+  <h2>Provenance</h2>
+  <p class="muted mt-2">Values above are from captured snapshots. Verify effective dates against the official source before filing. See the <a href="/method">method</a> and the <a href="/law/changes">law change register</a>.</p>
+</section>
+{% endblock %}

@@ -110,7 +110,7 @@ def json_ld(result: AnalysisResult, nonce: str = "") -> str:
                         "@type": "ListItem",
                         "position": 2,
                         "name": result.code_resolver.jurisdiction or "Jurisdiction",
-                        "item": f"{site_root()}/api/jurisdictions",
+                        "item": f"{site_root()}/jurisdictions",
                     },
                     {
                         "@type": "ListItem",
@@ -159,6 +159,9 @@ def sitemap_xml(db: Session) -> str:
     entries: list[tuple[str, str, str]] = [
         (f"{site_root()}/", today, "daily"),
         (f"{site_root()}/law/changes", today, "weekly"),
+        (f"{site_root()}/jurisdictions", today, "weekly"),
+        (f"{site_root()}/method", today, "monthly"),
+        (f"{site_root()}/docs", today, "monthly"),
     ]
     changes = db.query(OrdinanceChange).order_by(OrdinanceChange.changed_on.desc()).limit(50).all()
     for change in changes:

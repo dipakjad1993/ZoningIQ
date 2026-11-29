@@ -2,7 +2,7 @@
 
 **Parcel-level zoning and entitlement feasibility — address in, cited answer out.**
 
-![Python](https://img.shields.io/badge/Python-3.11%2B-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.140-009688) ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-orange) ![Tests](https://img.shields.io/badge/tests-93%20passed-brightgreen) ![Coverage](https://img.shields.io/badge/coverage-87%25-brightgreen) ![Quality](https://img.shields.io/badge/ruff-mypy-clean-green) ![License](https://img.shields.io/badge/license-MIT-green) ![Real-time](https://img.shields.io/badge/real--time-NO-red)
+![Python](https://img.shields.io/badge/Python-3.11%2B-blue) ![FastAPI](https://img.shields.io/badge/FastAPI-0.140-009688) ![SQLAlchemy](https://img.shields.io/badge/SQLAlchemy-2.0-orange) ![Tests](https://img.shields.io/badge/tests-102%20passed-brightgreen) ![Coverage](https://img.shields.io/badge/coverage-87%25-brightgreen) ![Quality](https://img.shields.io/badge/ruff-mypy-clean-green) ![License](https://img.shields.io/badge/license-MIT-green) ![Real-time](https://img.shields.io/badge/real--time-NO-red)
 
 > The highest-value fact about a parcel is not its price — it is what you are **legally allowed to do with it**. ZoningIQ turns that into a fast, cited, date-stamped answer. Every claim carries a source, an effective date, a `checked_at` timestamp and a verification class. When it does not know, it says so.
 
@@ -13,6 +13,7 @@
 - [Why it exists](#why-it-exists)
 - [What you get](#what-you-get)
 - [Interface and operations](#interface-and-operations)
+- [Pages and navigation](#pages-and-navigation)
 - [60-second quick start](#60-second-quick-start)
 - [Honest data policy](#honest-data-policy)
 - [How it works](#how-it-works)
@@ -96,19 +97,42 @@ Font binaries are under `static/fonts/` with their SIL Open Font Licenses (`OFL-
 
 ---
 
+## Pages and navigation
+
+Every page shares the same sticky header, active-page state and skip link. Human-readable views live at clean paths; the raw JSON stays under `/api/`.
+
+| Path | Purpose |
+|---|---|
+| `/` | Three-step analysis form, streamed progress and results |
+| `/law/changes` | Captured law-change register with effective dates and `checked_at` |
+| `/jurisdictions` | Coverage register; `/jurisdictions/{slug}` shows zones and law changes |
+| `/console` | Operations UI for keys, reviews, watchlists, audit and jobs |
+| `/method` | How parcels, snapshots, citations and verification classes are assembled |
+| `/docs` | Human-readable API reference with a quick-start `curl` example |
+| `/health` | Service status, version and statutory source freshness |
+| `/analysis/{slug}` | Shareable, `noindex` web report for a stored analysis |
+| `/api/docs`, `/openapi.json` | Interactive Swagger UI and OpenAPI document |
+
+Navigation never points at a raw JSON endpoint: the JSON equivalents (`/api/jurisdictions`, `/api/health`, `/api/health/law-freshness`) are linked from the relevant pages as machine-readable views. After an analysis finishes, the progress panel switches from **Analysis running** to **Analysis complete** (or **Analysis failed**) while keeping the measured stage timings visible.
+
+---
+
 ## 60-second quick start
 
 ```powershell
 git clone https://github.com/dipakjad1993/ZoningIQ.git
 cd ZoningIQ
-python -m pip install -r requirements.txt
+python -m pip install -r requirements.txt -r requirements-dev.txt
 
-# Local development (API keys disabled for convenience only)
+# Local development only: keys off, live geocoding off
 $env:ZONINGIQ_REQUIRE_API_KEY = "false"
+$env:ZONINGIQ_GEOCODE_ENABLED = "false"
 .\run.bat
 ```
 
-Open `http://127.0.0.1:8000` for the UI and `/docs` for OpenAPI. The form starts empty; click **Load demo** to populate the address and scope. Press `Ctrl`/`Cmd` + `K` for the command palette, and open `/console` for the operations UI (paste a scoped API key there).
+macOS/Linux equivalent: `ZONINGIQ_REQUIRE_API_KEY=false ZONINGIQ_GEOCODE_ENABLED=false python -m uvicorn app.main:app --reload`
+
+Settings are also read from a gitignored `.env` in the project root — copy `.env.example` and edit the values. `run.bat` starts uvicorn with `--reload`; include that flag if you launch the server manually so code changes are picked up. Open `http://127.0.0.1:8000` for the UI and `/docs` for the API reference. The form starts empty; click **Load demo** to populate the address and scope. Press `Ctrl`/`Cmd` + `K` for the command palette, and open `/console` for the operations UI (paste a scoped API key there).
 
 ```powershell
 curl -X POST http://127.0.0.1:8000/api/analyze `
@@ -203,6 +227,11 @@ flowchart TD
 | POST | `/api/jobs/law-refresh` | Fetch, hash, diff statutes | `jobs` |
 | GET | `/api/health`, `/api/health/law-freshness`, `/api/law/changelog` | Freshness and change register | public |
 | GET | `/law/changes` | Human-readable law-change hub | public |
+| GET | `/jurisdictions`, `/jurisdictions/{slug}` | Human-readable jurisdiction views | public |
+| GET | `/method` | Method, provenance and verification classes | public |
+| GET | `/docs` | Human-readable API reference | public |
+| GET | `/health` | Human-readable status and law freshness | public |
+| GET | `/api/docs`, `/openapi.json` | Swagger UI and OpenAPI document | public |
 | GET | `/api/verification-queue` | Pending law reviews | `review` |
 | POST | `/api/verification-queue/{id}/review` | Accept/reject a change; restores `verified` | `review` |
 | POST / GET / DELETE | `/api/keys` | Issue, list, revoke scoped keys | `keys` |
@@ -250,7 +279,7 @@ python -m mypy app
 
 `pytest-xdist` is included in the dev requirements; add `-n auto --dist loadfile` locally if you want parallel workers. CI runs the same gates on Python 3.11, 3.12 and 3.13, plus `pip-audit` and `bandit`.
 
-**Current state: 93 tests pass; 87% coverage; ruff, format, mypy, Bandit and pip-audit clean.** Property-based tests cover Wilson bounds and envelope invariants; dedicated tests cover verbatim quotes, the baseline/diff/review cycle, claim grading, fee arithmetic, SSRF rejection, scope enforcement, idempotency mismatch, JSON-LD escaping, geocoder mismatch detection, the audit hash chain, owner-scoped reads with keys enabled, per-event watch filters, scoring weight renormalisation, real SSE stage events, the console route and the robots/sitemap consistency rule. CI runs Python 3.11/3.12/3.13 with coverage, dependency audit and Bandit.
+**Current state: 102 tests pass; 87% coverage; ruff, format, mypy, Bandit and pip-audit clean.** Property-based tests cover Wilson bounds and envelope invariants; dedicated tests cover verbatim quotes, the baseline/diff/review cycle, claim grading, fee arithmetic, SSRF rejection, scope enforcement, idempotency mismatch, JSON-LD escaping, geocoder mismatch detection, the audit hash chain, owner-scoped reads with keys enabled, per-event watch filters, scoring weight renormalisation, real SSE stage events, the console route, the robots/sitemap consistency rule and every human-readable page and navigation target. CI runs Python 3.11/3.12/3.13 with coverage, dependency audit and Bandit.
 
 ---
 
@@ -266,7 +295,7 @@ The compose stack runs Postgres 16, Redis 7 and four uvicorn workers. Set `POSTG
 
 ## Configuration
 
-All settings are prefixed `ZONINGIQ_`; copy `.env.example` to `.env` and replace every `CHANGE_ME` value.
+All settings are prefixed `ZONINGIQ_`. Values are read from the process environment first, then from a gitignored `.env` in the project root. Copy `.env.example` to `.env` and replace every `CHANGE_ME` value; for local development set `ZONINGIQ_REQUIRE_API_KEY=false` and `ZONINGIQ_GEOCODE_ENABLED=false`. Because `.env` is read at startup, restart the server (or run it with `--reload`) after editing it.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -312,6 +341,7 @@ All settings are prefixed `ZONINGIQ_`; copy `.env.example` to `.env` and replace
 - Only Latin and Latin-ext font subsets are bundled; other writing systems need additional `@font-face` subsets.
 - Accessibility automation (axe, Lighthouse CI, Core Web Vitals RUM) is documented as a recommendation but is not wired into CI yet.
 - The console surfaces existing APIs only; it does not add endpoints that are absent from the backend (for example, there is no watchlist listing or deletion route).
+- The Swagger UI at `/api/docs` loads external assets; the default CSP blocks them, so use `/docs` for the human-readable reference or `/openapi.json` for the machine-readable spec.
 
 ---
 

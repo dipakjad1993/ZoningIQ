@@ -1,0 +1,40 @@
+{% extends "info_base.html" %}
+{% block content %}
+<h1>Method</h1>
+<p class="muted mt-2">ZoningIQ turns an address or parcel ID into a cited screening answer. Every claim carries a source, an effective date, a checked-at timestamp and a verification class. Captured snapshots, never real-time, not legal advice.</p>
+
+<section class="card">
+  <h2>How an answer is assembled</h2>
+  <ol class="mt-3">
+    <li><strong>Resolve the parcel.</strong> An address or APN is matched to a jurisdiction and zone district. No live geocoding is used when it is disabled; unresolved inputs are reported as gaps rather than guessed.</li>
+    <li><strong>Resolve the rules.</strong> The code snapshot effective for the requested as-of date is selected. State-law overrides are applied only when a verified captured change supports them.</li>
+    <li><strong>Test the proposal.</strong> Use permissions, geometry, ADU eligibility, overlays, precedent, permits and fees are evaluated against the selected rules.</li>
+    <li><strong>Cite every atom.</strong> Each conclusion links back to the rule text or official source it came from, with its captured and checked-at timestamps.</li>
+    <li><strong>Classify verification.</strong> Illustrative, snapshot, review and verified records are labelled so you can see how much confidence the evidence supports.</li>
+  </ol>
+</section>
+
+<section class="card">
+  <h2>Reading the screening band</h2>
+  <p class="muted mt-2">The score and band are a heuristic triage aid, not a probability of approval and not a entitlement determination. A high score never replaces review of the adopted ordinance, discretionary findings or a licensed professional's advice.</p>
+  <p class="mt-2">Unknowns stay unknown. Missing dimensions or missing district standards produce an <span class="pill unknown">unknown</span> result rather than a favourable assumption.</p>
+</section>
+
+<section class="card">
+  <h2>Verification classes</h2>
+  <div class="table-wrap mt-3"><table>
+    <thead><tr><th>Class</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td><span class="pill verified">verified</span></td><td>Captured source checked against the official record and reviewed.</td></tr>
+      <tr><td><span class="pill snapshot">snapshot</span></td><td>Captured from an official source at a recorded time; not live.</td></tr>
+      <tr><td><span class="pill review">review</span></td><td>A pending change or conflict needs human review before reliance.</td></tr>
+      <tr><td><span class="pill illustrative">illustrative</span></td><td>Sample data for demonstration; not an authoritative statement of law.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card">
+  <h2>Provenance details</h2>
+  <p class="muted mt-2">The <a href="/law/changes">law change register</a> lists captured changes with effective dates and checked-at timestamps. The <a href="/health">health page</a> reports rule freshness and confirms that no real-time data source is used. The <a href="/docs">API documentation</a> describes the machine-readable endpoints.</p>
+</section>
+{% endblock %}

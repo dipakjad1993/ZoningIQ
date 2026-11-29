@@ -4,10 +4,11 @@ from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from app import __version__
 from app.config import ROOT, settings
 from app.engines.short_term_rental import assess_claim
 from app.schemas import AnalysisResult
-from app.seo import json_ld
+from app.seo import json_ld, site_root
 
 env = Environment(
     loader=FileSystemLoader([ROOT / "templates"]),
@@ -53,6 +54,108 @@ def render_law_changes(
         json_ld=structured_data,
         nonce=nonce,
         canonical_url=canonical_url,
+    )
+
+
+def render_info(
+    template: str,
+    *,
+    title: str,
+    section: str,
+    current: str,
+    path: str,
+    description: str,
+    nonce: str = "",
+    structured: str = "",
+    robots: str = "index,follow",
+    **context: Any,
+) -> str:
+    return env.get_template(template).render(
+        title=title,
+        section=section,
+        current=current,
+        canonical_url=f"{site_root()}{path}",
+        description=description,
+        robots=robots,
+        version=__version__,
+        nonce=nonce,
+        json_ld=structured,
+        **context,
+    )
+
+
+def render_jurisdictions(jurisdictions: list[dict], nonce: str = "", structured: str = "") -> str:
+    return render_info(
+        "jurisdictions.html",
+        title="Jurisdictions",
+        section="Jurisdictions",
+        current="jurisdictions",
+        path="/jurisdictions",
+        description="Covered jurisdictions, loaded zone districts, code effective dates and checked_at timestamps.",
+        jurisdictions=jurisdictions,
+        nonce=nonce,
+        structured=structured,
+    )
+
+
+def render_jurisdiction_detail(
+    jurisdiction: dict,
+    zones: list[dict],
+    law_changes: list[dict],
+    record_checked_at: str | None = None,
+    nonce: str = "",
+) -> str:
+    return render_info(
+        "jurisdiction_detail.html",
+        title=jurisdiction["name"],
+        section="Jurisdictions",
+        current="jurisdictions",
+        path=f"/jurisdictions/{jurisdiction['slug']}",
+        description=f"Captured zone districts and law changes for {jurisdiction['name']} with effective dates and verification classes.",
+        jurisdiction=jurisdiction,
+        zones=zones,
+        law_changes=law_changes,
+        record_checked_at=record_checked_at,
+        nonce=nonce,
+    )
+
+
+def render_method(nonce: str = "") -> str:
+    return render_info(
+        "method.html",
+        title="Method",
+        section="Method",
+        current="method",
+        path="/method",
+        description="How ZoningIQ resolves parcels, selects captured code snapshots, cites claims and classifies verification.",
+        nonce=nonce,
+    )
+
+
+def render_docs(nonce: str = "") -> str:
+    return render_info(
+        "docs.html",
+        title="API documentation",
+        section="Docs",
+        current="docs",
+        path="/docs",
+        description="ZoningIQ API endpoints, authentication, quick-start request and machine-readable OpenAPI specification.",
+        nonce=nonce,
+    )
+
+
+def render_health(health: dict, rules: list[dict], nonce: str = "") -> str:
+    return render_info(
+        "health.html",
+        title="Service health",
+        section="Health",
+        current="health",
+        path="/health",
+        description="ZoningIQ service status, version and captured law-freshness register with checked_at timestamps.",
+        robots="noindex,nofollow,noarchive",
+        health=health,
+        rules=rules,
+        nonce=nonce,
     )
 
 

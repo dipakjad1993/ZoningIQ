@@ -1,0 +1,42 @@
+{% extends "info_base.html" %}
+{% block content %}
+<h1>Service health</h1>
+<p class="muted mt-2">Current configuration and law-freshness snapshot. The machine-readable version is <a href="/api/health">/api/health</a>, with per-rule detail at <a href="/api/health/law-freshness">/api/health/law-freshness</a>.</p>
+
+<section class="card">
+  <h2>Status</h2>
+  <div class="table-wrap mt-3"><table>
+    <tbody>
+      <tr><th>Service</th><td><span class="pill {{ 'verified' if health.status == 'ok' else 'fail' }}">{{ health.status }}</span></td></tr>
+      <tr><th>Version</th><td class="mono">{{ health.version }}</td></tr>
+      <tr><th>Live geocoding</th><td>{{ 'enabled' if health.live_geocoding else 'disabled' }}</td></tr>
+      <tr><th>Real-time law data</th><td>{{ 'enabled' if health.law_freshness.real_time else 'disabled' }}</td></tr>
+      <tr><th>Rules loaded</th><td class="num">{{ health.law_freshness.rules }}</td></tr>
+      <tr><th>Stale rules</th><td class="num">{{ health.law_freshness.stale }}</td></tr>
+      <tr><th>Claim</th><td class="muted">{{ health.law_freshness.claim }}</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="card">
+  <h2>Statutory source register</h2>
+  <div class="table-wrap mt-3"><table>
+    <thead><tr><th>Rule</th><th>Section</th><th>Captured</th><th>Checked</th><th>Verification</th><th>Stale</th></tr></thead>
+    <tbody>
+    {% for rule in rules %}
+      <tr>
+        <td class="mono">{{ rule.rule_key }}</td>
+        <td>{{ rule.section }}</td>
+        <td class="mono small">{{ rule.captured_at or '—' }}</td>
+        <td class="mono small">{{ rule.checked_at or '—' }}</td>
+        <td><span class="pill {{ rule.verification }}">{{ rule.verification }}</span></td>
+        <td>{{ 'yes' if rule.is_stale else 'no' }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">No statutory rules loaded.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="muted mt-3">See the <a href="/law/changes">law change register</a> for captured changes and the <a href="/method">method</a> for how freshness is assessed.</p>
+</section>
+{% endblock %}

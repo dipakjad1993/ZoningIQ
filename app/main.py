@@ -25,7 +25,14 @@ from app.config import ROOT, settings
 from app.data.seed import seed_if_empty
 from app.db import SessionLocal, get_db, init_db
 from app.engines.calibration import report as calibration_report
-from app.engines.report import render_law_changes
+from app.engines.report import (
+    render_docs,
+    render_health,
+    render_jurisdiction_detail,
+    render_jurisdictions,
+    render_law_changes,
+    render_method,
+)
 from app.jobs.law_watch import freshness_report, refresh, resolve_change, unresolved_changes
 from app.models import (
     Analysis,
@@ -121,6 +128,8 @@ app = FastAPI(
         "provenance. Not real-time; not legal advice."
     ),
     lifespan=lifespan,
+    docs_url="/api/docs",
+    redoc_url=None,
 )
 app.add_middleware(
     CORSMiddleware,
@@ -211,8 +220,7 @@ def sitemap(db: Session = Depends(get_db)) -> PlainTextResponse:
     return PlainTextResponse(sitemap_xml(db), media_type="application/xml")
 
 
-@app.get("/api/health")
-def health(db: Session = Depends(get_db)) -> dict[str, Any]:
+def _health_payload(db: Session) -> dict[str, Any]:
     freshness = freshness_report(db)
     return {
         "status": "ok",
@@ -225,6 +233,30 @@ def health(db: Session = Depends(get_db)) -> dict[str, Any]:
             "claim": "captured snapshots with checked_at; never real-time",
         },
     }
+
+
+@app.get("/api/health")
+def health(db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _health_payload(db)
+
+
+@app.get("/health", response_class=HTMLResponse, include_in_schema=False)
+def health_page(request: Request, db: Session = Depends(get_db)) -> str:
+    return render_health(
+        _health_payload(db),
+        freshness_report(db),
+        getattr(request.state, "csp_nonce", ""),
+    )
+
+
+@app.get("/method", response_class=HTMLResponse, include_in_schema=False)
+def method_page(request: Request) -> str:
+    return render_method(getattr(request.state, "csp_nonce", ""))
+
+
+@app.get("/docs", response_class=HTMLResponse, include_in_schema=False)
+def docs_page(request: Request) -> str:
+    return render_docs(getattr(request.state, "csp_nonce", ""))
 
 
 @app.get("/api/health/law-freshness")
@@ -356,8 +388,7 @@ def parcel_timeline(
     return {"analysis_id": analysis_id, "as_of": result.as_of, "events": events}
 
 
-@app.get("/api/jurisdictions")
-def jurisdictions(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+def _jurisdiction_rows(db: Session) -> list[dict[str, Any]]:
     from app.models import Jurisdiction, ZoneDistrict
 
     rows = db.query(Jurisdiction).order_by(Jurisdiction.name).all()
@@ -382,8 +413,7 @@ def jurisdictions(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
     return output
 
 
-@app.get("/api/jurisdictions/{slug}")
-def jurisdiction_detail(slug: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+def _jurisdiction_detail(slug: str, db: Session) -> dict[str, Any]:
     from app.models import Jurisdiction, OrdinanceChange, ZoneDistrict
 
     row = db.query(Jurisdiction).filter(Jurisdiction.slug == slug).first()
@@ -420,6 +450,48 @@ def jurisdiction_detail(slug: str, db: Session = Depends(get_db)) -> dict[str, A
             for change in db.query(OrdinanceChange).filter(OrdinanceChange.jurisdiction_id == row.id).all()
         ],
     }
+
+
+@app.get("/jurisdictions", response_class=HTMLResponse, include_in_schema=False)
+def jurisdictions_page(request: Request, db: Session = Depends(get_db)) -> str:
+    rows = _jurisdiction_rows(db)
+    structured = json_ld_script(
+        {
+            "@context": "https://schema.org",
+            "@type": "Dataset",
+            "name": "ZoningIQ jurisdiction coverage register",
+            "description": "Captured jurisdictions with code effective dates and checked_at timestamps.",
+            "url": f"{settings.public_base_url.rstrip('/')}/jurisdictions",
+        },
+        nonce=getattr(request.state, "csp_nonce", ""),
+    )
+    return render_jurisdictions(rows, getattr(request.state, "csp_nonce", ""), structured)
+
+
+@app.get("/jurisdictions/{slug}", response_class=HTMLResponse, include_in_schema=False)
+def jurisdiction_page(slug: str, request: Request, db: Session = Depends(get_db)) -> str:
+    detail = _jurisdiction_detail(slug, db)
+    checked_at = next(
+        (row["checked_at"] for row in _jurisdiction_rows(db) if row["slug"] == detail["slug"]),
+        None,
+    )
+    return render_jurisdiction_detail(
+        detail,
+        detail["zones"],
+        detail["law_changes"],
+        checked_at,
+        getattr(request.state, "csp_nonce", ""),
+    )
+
+
+@app.get("/api/jurisdictions")
+def jurisdictions(db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    return _jurisdiction_rows(db)
+
+
+@app.get("/api/jurisdictions/{slug}")
+def jurisdiction_detail(slug: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    return _jurisdiction_detail(slug, db)
 
 
 @app.post("/api/analyze", response_model=AnalysisResult)
