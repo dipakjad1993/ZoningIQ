@@ -106,16 +106,18 @@ def _add_missing_columns() -> None:
 _STALE_RESULT_MARKER = "%wilson-unweighted-v2%"
 
 
+_STALE_DEPENDENT_DELETES = (
+    "DELETE FROM fact_atoms WHERE analysis_id IN (SELECT id FROM analyses WHERE result_json LIKE :marker)",
+    "DELETE FROM audit_logs WHERE analysis_id IN (SELECT id FROM analyses WHERE result_json LIKE :marker)",
+    "DELETE FROM idempotency_records WHERE analysis_id IN "
+    "(SELECT id FROM analyses WHERE result_json LIKE :marker)",
+)
+
+
 def _purge_stale_demo_analyses() -> None:
     with engine.begin() as connection:
-        for table in ("fact_atoms", "audit_logs", "idempotency_records"):
-            connection.execute(
-                text(
-                    f"DELETE FROM {table} WHERE analysis_id IN "
-                    "(SELECT id FROM analyses WHERE result_json LIKE :marker)"
-                ),
-                {"marker": _STALE_RESULT_MARKER},
-            )
+        for statement in _STALE_DEPENDENT_DELETES:
+            connection.execute(text(statement), {"marker": _STALE_RESULT_MARKER})
         connection.execute(
             text("DELETE FROM analyses WHERE result_json LIKE :marker"),
             {"marker": _STALE_RESULT_MARKER},
