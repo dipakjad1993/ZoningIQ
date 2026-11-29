@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import time
+from datetime import UTC
 from typing import Any
 
 import httpx
@@ -82,7 +83,10 @@ class CensusGeocoder(GeocodingProvider):
         if db is not None:
             cached = db.query(GeocodeCache).filter(GeocodeCache.cache_key == key).first()
             if cached is not None:
-                age = (utcnow() - cached.captured_at).total_seconds()
+                captured = cached.captured_at
+                if captured.tzinfo is None:
+                    captured = captured.replace(tzinfo=UTC)
+                age = (utcnow() - captured).total_seconds()
                 if age <= settings.geocode_cache_ttl_s:
                     cached_payload = dict(cached.payload_json)
                     cached_payload["cache_hit"] = True

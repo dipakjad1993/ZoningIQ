@@ -103,7 +103,8 @@ For a single analysis, ZoningIQ produces:
 | **Claim checks** | The listing agent's statements graded against the analysis |
 | **Variance-risk brief** | What you would have to argue and what similar cases did |
 | **One-page sheet** | Printable HTML/PDF artifact for buyer, agent, or builder |
-| **Source register** | Every cited source with section, effective date, and verification status |
+| **Source register** | Every cited source with citation ID, section, effective date, `checked_at` and verification status |
+| **Execution timings** | Measured milliseconds for each backend function, persistence and total |
 
 ---
 
@@ -471,6 +472,7 @@ erDiagram
   "adu": {"eligible": true, "application_killers": []},
   "precedent": {"approval_low": 0.513, "approval_high": 0.895, "sample_size": 12},
   "as_of": "2026-11-29",
+  "timing": {"CodeResolver.resolve": 12.4, "Geometry.evaluate": 0.8, "persistence": 9.1, "total": 69.1},
   "sources": [{"citation_id": "cit_...", "label": "...", "section": "...", "effective_date": "...", "checked_at": "...", "verification": "snapshot", "role": "statute"}],
   "variance_risk_brief": "...",
   "disclaimers": ["..."]
@@ -483,14 +485,14 @@ erDiagram
 
 The browser UI is dependency-free vanilla HTML/CSS/JS served by FastAPI:
 
-- Address / APN / city / state, jurisdiction and zone overrides.
-- Intended use and proposed structure selectors.
-- Collapsible advanced scope panel with all dimensional inputs.
-- Agent-claim textarea (one claim per line).
-- Results dashboard with score gauge, confidence band, and tabbed sections.
-- Verification badges on every citation.
+- **All fields are pre-filled with a worked example** (200 N Spring St / Los Angeles / CA / DEMO-LA-001 / R1 / 2026-11-29 / ADU / Detached ADU / 900 sf / 1 story / 16 ft / 5,200 sf lot / 50 x 104 ft / 20-4-4 setbacks / 1,600 sf primary) and every text and numeric field has a `<datalist>` dropdown of valid presets. Intended use, proposed structure and **agent-claim presets** are `<select>` menus; choosing a claim preset appends a line to the textarea (one claim per line).
+- **Live run feedback:** clicking **Run feasibility analysis** starts a wall-clock timer (updating every 50 ms), a progress bar and a 15-stage list showing the exact backend function that is currently running (`CodeResolver.resolve`, `Geometry.evaluate`, `Adu.build`, `Scoring.score`, ...). Each stage is labelled with what it does. The indicator is explicitly client-side; the real measurements appear after completion.
+- **Measured backend timings:** `services/analysis.py` wraps every engine call in `time.perf_counter()` and returns `timing` with milliseconds for each function plus `persistence` and `total`. The **Backend** tab shows function, description, duration and share of total; the results header shows server total and client wall clock.
+- Results dashboard with score gauge, confidence band, and tabbed sections, including the new **Backend** tab.
+- Verification badges on every citation, including `stale_pending_review` and `snapshot`.
 - **One-page sheet** link and **Print / save PDF** button.
 - Explicit data-gap callout when jurisdiction or parcel data is missing.
+- Non-JSON server errors are surfaced as readable text instead of a parse exception.
 
 ---
 

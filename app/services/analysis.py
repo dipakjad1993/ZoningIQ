@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from datetime import date
 from typing import Any
 
@@ -149,17 +150,37 @@ def run(
     principal: str | None = None,
     request_id: str | None = None,
 ) -> AnalysisResult:
+    started = time.perf_counter()
+    timing: dict[str, float] = {}
+
+    def timed(name: str, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        begin = time.perf_counter()
+        value = fn(*args, **kwargs)
+        timing[name] = round((time.perf_counter() - begin) * 1000, 2)
+        return value
+
     as_of = request.as_of or date.today().isoformat()
-    code, jurisdiction, zone, parcel, _geocode = code_resolver.resolve(db, request)
-    uses = use_matrix.build(db, request, jurisdiction, zone)
-    geom = geometry.evaluate(request, zone, parcel, use_status=uses.intended_use_status, db=db, as_of=as_of)
-    adu_result = adu.build(db, request, jurisdiction, zone, parcel, as_of=as_of)
-    precedent_result = precedent.build(db, request, jurisdiction, zone, as_of=as_of)
-    permits = permit_history.build(db, parcel, request)
-    changes = change_watcher.build(db, request, jurisdiction, zone, as_of=as_of)
-    overlay_result = overlays.build(request, zone, parcel, db=db)
-    fee_result = fees.build(request, parcel, db=db, as_of=as_of)
-    combo_result = adu_combos.build(request, parcel, db=db, as_of=as_of)
+    code, jurisdiction, zone, parcel, _geocode = timed(
+        "CodeResolver.resolve", code_resolver.resolve, db, request
+    )
+    uses = timed("UseMatrix.build", use_matrix.build, db, request, jurisdiction, zone)
+    geom = timed(
+        "Geometry.evaluate",
+        geometry.evaluate,
+        request,
+        zone,
+        parcel,
+        use_status=uses.intended_use_status,
+        db=db,
+        as_of=as_of,
+    )
+    adu_result = timed("Adu.build", adu.build, db, request, jurisdiction, zone, parcel, as_of=as_of)
+    precedent_result = timed("Precedent.build", precedent.build, db, request, jurisdiction, zone, as_of=as_of)
+    permits = timed("PermitHistory.build", permit_history.build, db, parcel, request)
+    changes = timed("ChangeWatcher.build", change_watcher.build, db, request, jurisdiction, zone, as_of=as_of)
+    overlay_result = timed("Overlays.build", overlays.build, request, zone, parcel, db=db)
+    fee_result = timed("Fees.build", fees.build, request, parcel, db=db, as_of=as_of)
+    combo_result = timed("AdUCombinations.build", adu_combos.build, request, parcel, db=db, as_of=as_of)
 
     result = AnalysisResult(
         as_of=as_of,
@@ -179,18 +200,24 @@ def run(
         buildable_envelope_summary=geom.plain_language,
         disclaimers=DISCLAIMERS,
     )
-    result.sources = _collect_sources(result)
-    result.scoring = score(result)
-    result.variance_risk_brief = variance_brief(result)
-    result.claim_checks = [ClaimCheck(**item) for item in claim_checks(result)]
-    result.calibration = calibration_report(db, jurisdiction.id if jurisdiction else None)
-    result.provenance = _provenance(result)
+    result.sources = timed("_collect_sources", _collect_sources, result)
+    result.scoring = timed("Scoring.score", score, result)
+    result.variance_risk_brief = timed("Report.variance_brief", variance_brief, result)
+    result.claim_checks = timed(
+        "Report.claim_checks",
+        lambda: [ClaimCheck(**item) for item in claim_checks(result)],
+    )
+    result.calibration = timed(
+        "Calibration.report", calibration_report, db, jurisdiction.id if jurisdiction else None
+    )
+    result.provenance = timed("_provenance", _provenance, result)
 
     jurisdiction_slug = code.jurisdiction_slug or slugify(jurisdiction.name if jurisdiction else "unknown")
     zone_slug = slugify(zone.code if zone else "unknown")
     use_slug = slugify(request.intended_use)
     slug = f"{jurisdiction_slug}-{zone_slug}-{use_slug}"
 
+    persist_begin = time.perf_counter()
     record = Analysis(
         request_json=request.model_dump(mode="json"),
         result_json=result.model_dump(mode="json"),
@@ -219,6 +246,11 @@ def run(
             },
         )
     )
+    db.commit()
+    timing["persistence"] = round((time.perf_counter() - persist_begin) * 1000, 2)
+    timing["total"] = round((time.perf_counter() - started) * 1000, 2)
+    result.timing = timing
+    record.result_json = result.model_dump(mode="json")
     db.commit()
     return result
 

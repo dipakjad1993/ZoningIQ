@@ -344,6 +344,7 @@ class AnalysisResult(BaseModel):
     adu_combinations: AdUCombinationResult = Field(default_factory=AdUCombinationResult)
     calibration: CalibrationResult = Field(default_factory=CalibrationResult)
     provenance: ProvenanceResult = Field(default_factory=ProvenanceResult)
+    timing: dict[str, float] = Field(default_factory=dict)
     claim_checks: list[ClaimCheck] = Field(default_factory=list)
     buildable_envelope_summary: str = ""
     variance_risk_brief: str = ""

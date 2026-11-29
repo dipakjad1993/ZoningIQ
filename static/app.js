@@ -2,22 +2,103 @@ const form = document.getElementById('analyze-form');
 const errorBox = document.getElementById('error');
 const results = document.getElementById('results');
 const panels = document.getElementById('panels');
+const progress = document.getElementById('progress');
+const elapsedEl = document.getElementById('elapsed');
+const statusEl = document.getElementById('progress-status');
+const fillEl = document.getElementById('progress-fill');
+const stageList = document.getElementById('stage-list');
+const runBtn = document.getElementById('run-btn');
 let current = null;
+let timerHandle = null;
+let stageHandle = null;
 
 const numberFields = ['proposed_sf','stories','height_ft','lot_area_sf','lot_width_ft','lot_depth_ft','front_setback_ft','side_setback_ft','rear_setback_ft','existing_primary_sf'];
 const scopeFields = ['proposed_structure', ...numberFields];
 
+const STAGES = [
+  ['CodeResolver.resolve', 'Geocode (cached), match jurisdiction, join parcel, resolve district'],
+  ['UseMatrix.build', 'Build permitted / conditional / prohibited use rows with citations'],
+  ['Geometry.evaluate', 'Test setbacks, FAR, coverage, height; compute buildable envelope'],
+  ['Adu.build', 'Apply CA state-law floors and ceilings, JADU, conversions, AB 956'],
+  ['Precedent.build', 'Rank similar local cases and compute Wilson band'],
+  ['PermitHistory.build', 'Join permits by parcel and check close-out status'],
+  ['ChangeWatcher.build', 'Flag ordinances affecting the district or use at as-of date'],
+  ['Overlays.build', 'Screen historic, coastal, flood, wildfire and airport overlays'],
+  ['Fees.build', 'Apply 750 sf exemption and SB 1117 marginal fee basis'],
+  ['AdUCombinations.build', 'Enumerate section 66323 three-unit configurations'],
+  ['Scoring.score', 'Role-weighted composite and heuristic confidence band'],
+  ['Report.variance_brief', 'Assemble variance brief, claim checks and disclaimers'],
+  ['Calibration.report', 'Check held-out band coverage'],
+  ['_provenance', 'Summarise citation freshness and verification classes'],
+  ['persistence', 'Persist analysis, fact atoms and audit record']
+];
+
+document.getElementById('claim-preset').addEventListener('change', (event) => {
+  const value = event.target.value;
+  if (!value) return;
+  const area = form.elements['agent_claims'];
+  const lines = area.value.split('\n').map(s => s.trim()).filter(Boolean);
+  if (!lines.includes(value)) lines.push(value);
+  area.value = lines.join('\n');
+  event.target.value = '';
+});
+
 document.getElementById('demo-btn').addEventListener('click', () => {
-  const values = { address:'200 N Spring St', city:'Los Angeles', state:'CA', apn:'DEMO-LA-001', intended_use:'ADU', proposed_structure:'detached_adu', proposed_sf:900, stories:1, height_ft:16, lot_area_sf:5200, lot_width_ft:50, lot_depth_ft:104, side_setback_ft:4, rear_setback_ft:4, front_setback_ft:20, existing_primary_sf:1600, agent_claims:'You can definitely add an ADU and rent it on Airbnb.' };
+  const values = { address:'200 N Spring St', city:'Los Angeles', state:'CA', apn:'DEMO-LA-001', jurisdiction:'Los Angeles', zone_code_override:'R1', as_of:'2026-11-29', intended_use:'ADU', proposed_structure:'detached_adu', proposed_sf:900, stories:1, height_ft:16, lot_area_sf:5200, lot_width_ft:50, lot_depth_ft:104, side_setback_ft:4, rear_setback_ft:4, front_setback_ft:20, existing_primary_sf:1600, agent_claims:'You can definitely add an ADU and rent it on Airbnb.' };
   for (const [key, value] of Object.entries(values)) {
     const el = form.elements[key];
     if (el) el.value = value;
   }
 });
 
+function startProgress() {
+  errorBox.hidden = true;
+  results.hidden = true;
+  progress.hidden = false;
+  stageList.innerHTML = STAGES.map(([name, detail], i) =>
+    `<li data-stage="${i}"><span class="stage-name">${esc(name)}</span><span class="muted"> — ${esc(detail)}</span><span class="stage-state">queued</span></li>`
+  ).join('');
+  const started = performance.now();
+  let active = -1;
+  elapsedEl.textContent = '0.00s';
+  statusEl.textContent = 'Sending request to /api/analyze ...';
+  fillEl.style.width = '2%';
+  timerHandle = setInterval(() => {
+    elapsedEl.textContent = ((performance.now() - started) / 1000).toFixed(2) + 's';
+  }, 50);
+  stageHandle = setInterval(() => {
+    active = Math.min(active + 1, STAGES.length - 1);
+    const nodes = stageList.querySelectorAll('li');
+    nodes.forEach((node, i) => {
+      const state = node.querySelector('.stage-state');
+      if (i < active) { node.className = 'done'; state.textContent = 'done'; }
+      else if (i === active) { node.className = 'active'; state.textContent = 'running...'; }
+    });
+    statusEl.textContent = `${STAGES[active][0]} — ${STAGES[active][1]}`;
+    fillEl.style.width = Math.round(((active + 1) / STAGES.length) * 92) + '%';
+  }, 140);
+  return started;
+}
+
+function stopProgress(started, ok) {
+  if (timerHandle) clearInterval(timerHandle);
+  if (stageHandle) clearInterval(stageHandle);
+  timerHandle = stageHandle = null;
+  const elapsed = (performance.now() - started) / 1000;
+  stageList.querySelectorAll('li').forEach(node => {
+    node.className = ok ? 'done' : 'failed';
+    node.querySelector('.stage-state').textContent = ok ? 'done' : 'stopped';
+  });
+  fillEl.style.width = '100%';
+  statusEl.textContent = ok ? `Completed in ${elapsed.toFixed(2)}s (wall clock)` : 'Failed';
+  elapsedEl.textContent = `${elapsed.toFixed(2)}s`;
+  return elapsed;
+}
+
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
-  errorBox.hidden = true;
+  const started = startProgress();
+  runBtn.disabled = true;
   const data = new FormData(form);
   const payload = {};
   for (const [key, value] of data.entries()) {
@@ -35,12 +116,21 @@ form.addEventListener('submit', async (event) => {
     const response = await fetch('/api/analyze', {
       method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
     });
-    if (!response.ok) throw new Error((await response.json()).detail || response.statusText);
+    if (!response.ok) {
+      const text = await response.text();
+      let detail = text.slice(0, 300) || response.statusText;
+      try { detail = JSON.parse(text).detail || detail; } catch (_) { detail = detail || response.statusText; }
+      throw new Error(detail);
+    }
     current = await response.json();
-    render(current);
+    const wall = stopProgress(started, true);
+    render(current, wall);
   } catch (err) {
+    stopProgress(started, false);
     errorBox.textContent = 'Analysis failed: ' + err.message;
     errorBox.hidden = false;
+  } finally {
+    runBtn.disabled = false;
   }
 });
 
@@ -62,7 +152,20 @@ function citationLine(c) {
   return `${esc(c.label)}${link}${c.section ? ' · '+esc(c.section) : ''}${c.effective_date ? ' · eff. '+esc(c.effective_date) : ''}${c.checked_at ? ' · checked '+esc(c.checked_at.slice(0,10)) : ''} <span class="pill ${esc(c.verification)}">${esc(c.verification)}</span>`;
 }
 
-function buildPanels(r) {
+function backendPanel(r, wall) {
+  const timing = r.timing || {};
+  const total = timing['total'] || 0;
+  const rows = STAGES.map(([name, detail]) => {
+    const ms = timing[name];
+    const share = (typeof ms === 'number' && total) ? Math.round((ms / total) * 100) : 0;
+    return `<tr><td>${esc(name)}</td><td class="small">${esc(detail)}</td><td>${ms === undefined ? '—' : Number(ms).toFixed(2) + ' ms'}</td><td>${ms === undefined ? '—' : share + '%'}</td></tr>`;
+  });
+  return `<div class="callout"><strong>Server total:</strong> ${total.toFixed(2)} ms &middot; <strong>Client wall clock:</strong> ${wall.toFixed(2)} s &middot; ${r.provenance.citation_count} cited atoms &middot; ${r.provenance.stale_count} stale</div>` +
+    `<p class="muted">These are measured with <code>time.perf_counter()</code> inside <code>app/services/analysis.py</code> on every request. Network time and UI rendering are not included.</p>` +
+    table(['Function','What it does','Time','Share'], rows);
+}
+
+function buildPanels(r, wall) {
   const use = table(['Use','Status','Code section','Citation'], r.use_matrix.rows.map(x=>`<tr><td>${esc(x.use)}</td><td>${pill(x.status)}</td><td>${esc(x.code_section)}</td><td class="small">${x.citation?citationLine(x.citation):''}</td></tr>`));
   const geom = table(['Dimension','Limit','Proposed','Result','Margin','Source'], r.geometry.checks.map(x=>`<tr><td>${esc(x.dimension)}</td><td>${esc(x.limit)}</td><td>${esc(x.proposed)}</td><td>${pill(x.verdict)}</td><td>${esc(x.margin)}</td><td class="small">${x.citation?citationLine(x.citation):''}</td></tr>`));
   const adu = table(['Rule','Requirement','Observed','Result','Source'], r.adu.checks.map(x=>`<tr><td>${esc(x.rule)}</td><td>${esc(x.requirement)}</td><td>${esc(x.observed)}</td><td>${pill(String(x.passed))}</td><td class="small">${x.citation?citationLine(x.citation):''}</td></tr>`));
@@ -75,15 +178,17 @@ function buildPanels(r) {
   const overlays = r.overlays.overlays.length ? table(['Overlay','Status','Note'], r.overlays.overlays.map(o=>`<tr><td>${esc(o.overlay)}</td><td>${esc(o.status)}</td><td>${esc(o.note)}</td></tr>`)) : '<p class="muted">No overlays flagged.</p>';
   const fees = `<p>${esc(r.fees.note)}</p><p class="small">${esc(r.fees.method)}</p>`;
   const combos = `<p>${esc(r.adu_combinations.note)}</p>` + table(['Configuration','Units','Available'], r.adu_combinations.configurations.map(c=>`<tr><td>${esc(c.name)}</td><td>${c.units}</td><td>${c.available?'yes':'not yet in effect'}</td></tr>`));
-  return { use, geometry:geom+`<p class="small">${esc(r.geometry.plain_language)}</p>`+overlays, adu:adu+killers+fees+combos, precedent:prec, permits, changes, claims, sources };
+  return { use, geometry:geom+`<p class="small">${esc(r.geometry.plain_language)}</p>`+overlays, adu:adu+killers+fees+combos, precedent:prec, permits, changes, claims, sources, backend:backendPanel(r, wall) };
 }
 
-function render(r) {
+function render(r, wall) {
   document.getElementById('score').textContent = r.scoring.score.toFixed(0);
   document.getElementById('score-label').textContent = r.scoring.label + ' · ' + r.scoring.method;
   document.getElementById('band').textContent = `${r.scoring.band_low.toFixed(0)}–${r.scoring.band_high.toFixed(0)}`;
+  document.getElementById('total-time').textContent = `${(r.timing?.total || 0).toFixed(2)} ms`;
+  document.getElementById('client-time').textContent = `(client wall clock ${wall.toFixed(2)} s)`;
   const c = r.code_resolver;
-  document.getElementById('parcel-line').textContent = `${c.jurisdiction||'Jurisdiction not resolved'} · ${c.zone_code||'zone unknown'}${c.geocoding&&c.geocoding.matched_address?' · geocoded: '+c.geocoding.matched_address:''}`;
+  document.getElementById('parcel-line').textContent = `${c.jurisdiction||'Jurisdiction not resolved'} · ${c.zone_code||'zone unknown'}${c.geocoding&&c.geocoding.matched_address?' · geocoded: '+c.geocoding.matched_address:''}${c.geocoding&&c.geocoding.cache_hit?' · cached geocode':''}`;
   document.getElementById('envelope').textContent = r.buildable_envelope_summary;
   const gaps = document.getElementById('gaps');
   gaps.hidden = !c.data_gaps.length;
@@ -94,7 +199,7 @@ function render(r) {
     if (w) w.onload = () => w.print();
   };
   document.getElementById('disclaimers').innerHTML = r.disclaimers.map(d=>`<li>${esc(d)}</li>`).join('');
-  const content = buildPanels(r);
+  const content = buildPanels(r, wall);
   panels.innerHTML = '';
   for (const [key, html] of Object.entries(content)) {
     const panel = document.createElement('div');

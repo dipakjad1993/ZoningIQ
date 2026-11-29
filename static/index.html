@@ -22,25 +22,57 @@
   <section class="card">
     <form id="analyze-form">
       <div class="grid">
-        <label>Street address <input name="address" placeholder="200 N Spring St" autocomplete="off"></label>
-        <label>City <input name="city" placeholder="Los Angeles"></label>
-        <label>State <input name="state" placeholder="CA" maxlength="2"></label>
-        <label>APN / parcel ID <input name="apn" placeholder="DEMO-LA-001"></label>
-        <label>Jurisdiction override <input name="jurisdiction" placeholder="Los Angeles"></label>
-        <label>Zone override <input name="zone_code_override" placeholder="R1"></label>
-        <label>As-of date <input name="as_of" placeholder="2026-11-29" pattern="\d{4}-\d{2}-\d{2}"></label>
+        <label>Street address <input name="address" list="opt-address" value="200 N Spring St" placeholder="200 N Spring St" autocomplete="off"></label>
+        <label>City <input name="city" list="opt-city" value="Los Angeles" placeholder="Los Angeles"></label>
+        <label>State <input name="state" list="opt-state" value="CA" placeholder="CA" maxlength="2"></label>
+        <label>APN / parcel ID <input name="apn" list="opt-apn" value="DEMO-LA-001" placeholder="DEMO-LA-001"></label>
+        <label>Jurisdiction override <input name="jurisdiction" list="opt-jurisdiction" value="Los Angeles" placeholder="Los Angeles"></label>
+        <label>Zone override <input name="zone_code_override" list="opt-zone" value="R1" placeholder="R1"></label>
+        <label>As-of date <input name="as_of" list="opt-asof" value="2026-11-29" placeholder="2026-11-29" pattern="\d{4}-\d{2}-\d{2}"></label>
       </div>
+      <datalist id="opt-address">
+        <option value="200 N Spring St"></option>
+        <option value="1 Dr Carlton B Goodlett Pl"></option>
+        <option value="1 Frank H Ogawa Plz"></option>
+      </datalist>
+      <datalist id="opt-city">
+        <option value="Los Angeles"></option>
+        <option value="San Francisco"></option>
+        <option value="Oakland"></option>
+      </datalist>
+      <datalist id="opt-state">
+        <option value="CA"></option>
+      </datalist>
+      <datalist id="opt-apn">
+        <option value="DEMO-LA-001"></option>
+        <option value="DEMO-SF-001"></option>
+        <option value="DEMO-OAK-001"></option>
+      </datalist>
+      <datalist id="opt-jurisdiction">
+        <option value="Los Angeles"></option>
+        <option value="San Francisco"></option>
+        <option value="Oakland"></option>
+      </datalist>
+      <datalist id="opt-zone">
+        <option value="R1"></option>
+        <option value="R2"></option>
+      </datalist>
+      <datalist id="opt-asof">
+        <option value="2026-11-29"></option>
+        <option value="2027-01-01"></option>
+        <option value="2027-06-01"></option>
+      </datalist>
       <div class="grid">
         <label>Intended use
           <select name="intended_use">
-            <option>ADU</option><option>JADU</option><option>Duplex</option><option>Triplex</option>
+            <option selected>ADU</option><option>JADU</option><option>Duplex</option><option>Triplex</option>
             <option>Short-term rental</option><option>Addition</option>
             <option>Home office</option><option>Accessory structure</option>
           </select>
         </label>
         <label>Proposed structure
           <select name="proposed_structure">
-            <option value="detached_adu">Detached ADU</option>
+            <option value="detached_adu" selected>Detached ADU</option>
             <option value="attached_adu">Attached ADU</option>
             <option value="addition">Addition</option>
             <option value="duplex">Duplex</option>
@@ -51,28 +83,59 @@
           </select>
         </label>
       </div>
-      <details>
+      <details open>
         <summary>Proposed scope &amp; agent claims (optional)</summary>
         <div class="grid">
-          <label>Proposed sf <input type="number" name="proposed_sf" step="any"></label>
-          <label>Stories <input type="number" name="stories" step="any"></label>
-          <label>Height ft <input type="number" name="height_ft" step="any"></label>
-          <label>Lot area sf <input type="number" name="lot_area_sf" step="any"></label>
-          <label>Lot width ft <input type="number" name="lot_width_ft" step="any"></label>
-          <label>Lot depth ft <input type="number" name="lot_depth_ft" step="any"></label>
-          <label>Front setback ft <input type="number" name="front_setback_ft" step="any"></label>
-          <label>Side setback ft <input type="number" name="side_setback_ft" step="any"></label>
-          <label>Rear setback ft <input type="number" name="rear_setback_ft" step="any"></label>
-          <label>Existing primary sf <input type="number" name="existing_primary_sf" step="any"></label>
+          <label>Proposed sf <input type="number" name="proposed_sf" list="opt-proposed-sf" value="900" step="any"></label>
+          <label>Stories <input type="number" name="stories" list="opt-stories" value="1" step="any"></label>
+          <label>Height ft <input type="number" name="height_ft" list="opt-height" value="16" step="any"></label>
+          <label>Lot area sf <input type="number" name="lot_area_sf" list="opt-lot-area" value="5200" step="any"></label>
+          <label>Lot width ft <input type="number" name="lot_width_ft" list="opt-width" value="50" step="any"></label>
+          <label>Lot depth ft <input type="number" name="lot_depth_ft" list="opt-depth" value="104" step="any"></label>
+          <label>Front setback ft <input type="number" name="front_setback_ft" list="opt-front" value="20" step="any"></label>
+          <label>Side setback ft <input type="number" name="side_setback_ft" list="opt-side" value="4" step="any"></label>
+          <label>Rear setback ft <input type="number" name="rear_setback_ft" list="opt-rear" value="4" step="any"></label>
+          <label>Existing primary sf <input type="number" name="existing_primary_sf" list="opt-primary" value="1600" step="any"></label>
         </div>
-        <label>Agent claims (one per line)<textarea name="agent_claims" rows="3" placeholder="&quot;You can add an ADU no problem&quot;"></textarea></label>
+        <datalist id="opt-proposed-sf"><option value="600"></option><option value="800"></option><option value="900"></option><option value="1200"></option></datalist>
+        <datalist id="opt-stories"><option value="1"></option><option value="2"></option><option value="3"></option></datalist>
+        <datalist id="opt-height"><option value="14"></option><option value="16"></option><option value="18"></option><option value="25"></option></datalist>
+        <datalist id="opt-lot-area"><option value="3000"></option><option value="5200"></option><option value="10000"></option></datalist>
+        <datalist id="opt-width"><option value="40"></option><option value="50"></option><option value="100"></option></datalist>
+        <datalist id="opt-depth"><option value="75"></option><option value="104"></option><option value="100"></option></datalist>
+        <datalist id="opt-front"><option value="15"></option><option value="20"></option><option value="25"></option></datalist>
+        <datalist id="opt-side"><option value="0"></option><option value="4"></option><option value="5"></option></datalist>
+        <datalist id="opt-rear"><option value="0"></option><option value="4"></option><option value="15"></option></datalist>
+        <datalist id="opt-primary"><option value="1200"></option><option value="1600"></option><option value="2000"></option></datalist>
+        <label>Agent claims - pick a preset to add a line
+          <select id="claim-preset">
+            <option value="">-- choose a claim --</option>
+            <option value="You can definitely add an ADU and rent it on Airbnb.">You can definitely add an ADU and rent it on Airbnb.</option>
+            <option value="You can add an ADU no problem.">You can add an ADU no problem.</option>
+            <option value="The setback is only 4 feet so it fits.">The setback is only 4 feet so it fits.</option>
+            <option value="This will need a variance for height.">This will need a variance for height.</option>
+            <option value="Impact fees will be minimal.">Impact fees will be minimal.</option>
+            <option value="Short-term rental is allowed by right.">Short-term rental is allowed by right.</option>
+          </select>
+        </label>
+        <label>Agent claims (one per line)<textarea name="agent_claims" rows="3" placeholder="&quot;You can add an ADU no problem&quot;">You can definitely add an ADU and rent it on Airbnb.</textarea></label>
       </details>
       <div class="actions">
-        <button type="submit">Run feasibility analysis</button>
+        <button type="submit" id="run-btn">Run feasibility analysis</button>
         <button type="button" id="demo-btn" class="ghost">Load demo</button>
       </div>
     </form>
     <div id="error" class="error" hidden></div>
+  </section>
+
+  <section id="progress" class="card" hidden>
+    <div class="progress-head">
+      <div><span class="eyebrow">Analysis running</span> <strong id="elapsed">0.00s</strong></div>
+      <div class="muted" id="progress-status">Starting request...</div>
+    </div>
+    <div class="progressbar"><div id="progress-fill"></div></div>
+    <div class="muted">Client-side stage indicator. Exact per-function timings are shown in the Backend tab when the analysis completes.</div>
+    <ol id="stage-list" class="stages"></ol>
   </section>
 
   <section id="results" class="card" hidden>
@@ -92,6 +155,7 @@
         </div>
       </div>
     </div>
+    <div class="callout"><strong>Total backend time:</strong> <span id="total-time">--</span> <span class="muted" id="client-time"></span></div>
     <div id="gaps" class="callout warn" hidden></div>
     <div id="envelope" class="callout"></div>
     <nav class="tabs" id="tabs">
@@ -103,6 +167,7 @@
       <button data-tab="changes">Code watch</button>
       <button data-tab="claims">Claim check</button>
       <button data-tab="sources">Sources</button>
+      <button data-tab="backend">Backend</button>
     </nav>
     <div id="panels"></div>
     <details class="disclaimers"><summary>Verification &amp; disclaimers</summary><ul id="disclaimers"></ul></details>
