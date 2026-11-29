@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ZoningIQ - Can I do this?</title>
+<style>
+  @page { size: letter; margin: 0.5in; }
+  body { font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; color:#12203a; margin:0; font-size:12px; line-height:1.35; }
+  header { border-bottom:3px solid #1d4ed8; padding-bottom:8px; margin-bottom:10px; display:flex; justify-content:space-between; align-items:flex-end; }
+  h1 { font-size:19px; margin:0; letter-spacing:-.3px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.6px; color:#475569; margin:14px 0 5px; border-bottom:1px solid #e2e8f0; }
+  .brand { font-weight:800; color:#1d4ed8; }
+  .score { text-align:right; }
+  .score b { font-size:30px; display:block; line-height:1; color:#1d4ed8; }
+  .band { color:#64748b; font-size:10px; }
+  table { width:100%; border-collapse:collapse; margin-top:4px; }
+  th,td { text-align:left; padding:4px 6px; border-bottom:1px solid #eef2f7; vertical-align:top; }
+  th { color:#475569; font-size:10px; text-transform:uppercase; letter-spacing:.4px; }
+  .pill { display:inline-block; padding:1px 6px; border-radius:9px; font-size:10px; font-weight:700; }
+  .fits { background:#dcfce7; color:#166534; }
+  .needs_variance { background:#fef3c7; color:#92400e; }
+  .does_not_fit { background:#fee2e2; color:#991b1b; }
+  .unknown { background:#e2e8f0; color:#475569; }
+  .permitted { background:#dcfce7; color:#166534; }
+  .conditional { background:#fef3c7; color:#92400e; }
+  .prohibited { background:#fee2e2; color:#991b1b; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .callout { background:#f8fafc; border-left:3px solid #1d4ed8; padding:7px 9px; margin:5px 0; }
+  .warn { border-left-color:#d97706; background:#fffbeb; }
+  .small { font-size:10px; color:#64748b; }
+  a { color:#1d4ed8; text-decoration:none; }
+  footer { margin-top:14px; border-top:1px solid #e2e8f0; padding-top:6px; font-size:10px; color:#64748b; }
+  @media print { .noprint { display:none; } }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand">ZoningIQ&trade;</div>
+    <h1>Can I do this? &mdash; parcel feasibility sheet</h1>
+    <div class="small">{{ result.request.address or result.request.apn or 'Address not supplied' }} &middot; {{ result.request.city or '' }} {{ result.request.state or '' }} &middot; intent: {{ result.request.intended_use }}</div>
+  </div>
+  <div class="score">
+    <b>{{ '%.0f'|format(score) }}</b>
+    <span>Feasibility Score ({{ result.scoring.label }})</span>
+    <div class="band">{{ '%.0f'|format(result.scoring.band_low) }}&ndash;{{ '%.0f'|format(result.scoring.band_high) }} confidence band</div>
+  </div>
+</header>
+
+{% if result.code_resolver.data_gaps %}
+<div class="callout warn">
+  <strong>Data gaps:</strong> {{ result.code_resolver.data_gaps | join(' ') }}
+</div>
+{% endif %}
+
+<div class="callout"><strong>Buildable envelope:</strong> {{ result.buildable_envelope_summary }}</div>
+
+<div class="grid">
+  <div>
+    <h2>Use matrix</h2>
+    <table>
+      <tr><th>Use</th><th>Status</th><th>Code</th></tr>
+      {% for row in result.use_matrix.rows %}
+      <tr><td>{{ row.use }}</td><td><span class="pill {{ row.status }}">{{ row.status }}</span></td><td class="small">{{ row.code_section or '&mdash;' }}</td></tr>
+      {% endfor %}
+    </table>
+    <h2>Geometry tests</h2>
+    <table>
+      <tr><th>Dimension</th><th>Limit</th><th>Proposed</th><th>Result</th></tr>
+      {% for c in result.geometry.checks %}
+      <tr><td>{{ c.dimension }}</td><td>{{ c.limit }}</td><td>{{ c.proposed }}</td><td><span class="pill {{ c.verdict }}">{{ c.verdict | replace('_',' ') }}</span></td></tr>
+      {% endfor %}
+    </table>
+  </div>
+  <div>
+    <h2>ADU / use-specific</h2>
+    <table>
+      <tr><th>Rule</th><th>Requirement</th><th>Result</th></tr>
+      {% for c in result.adu.checks %}
+      <tr><td>{{ c.rule }}</td><td>{{ c.requirement }}</td><td>{{ 'pass' if c.passed else 'review' }}</td></tr>
+      {% endfor %}
+    </table>
+    <h2>Precedent &amp; variance risk</h2>
+    <div class="callout">{{ result.variance_risk_brief }}</div>
+    <h2>Permit history</h2>
+    <div class="callout">{{ result.permit_history.note }}</div>
+    {% if result.change_watcher.flagged_count %}
+    <h2>Code changes to watch</h2>
+    {% for change in result.change_watcher.changes %}
+    <div class="callout warn"><strong>{{ change.title }}</strong> ({{ change.status }}) &mdash; {{ change.summary or '' }}</div>
+    {% endfor %}
+    {% endif %}
+  </div>
+</div>
+
+<h2>Agent claim check</h2>
+{% if result.claim_checks %}
+<table><tr><th>Claim</th><th>Assessment</th><th>Evidence</th></tr>
+{% for c in result.claim_checks %}<tr><td>{{ c.claim }}</td><td>{{ c.assessment }}</td><td>{{ c.evidence or '' }}</td></tr>{% endfor %}
+</table>
+{% else %}<div class="small">No agent claims supplied.</div>{% endif %}
+
+<h2>Sources &amp; effective dates</h2>
+<table><tr><th>Source</th><th>Section</th><th>Effective</th><th>Verification</th></tr>
+{% for c in result.sources %}
+<tr><td>{{ c.label }}{% if c.source_url %} <a href="{{ c.source_url }}">link</a>{% endif %}</td><td>{{ c.section or '&mdash;' }}</td><td>{{ c.effective_date or '&mdash;' }}</td><td>{{ c.verification }}</td></tr>
+{% endfor %}
+</table>
+
+<h2>Method</h2>
+<div class="small">{{ result.scoring.method }} {{ result.precedent.method }}</div>
+
+<footer>
+  {{ result.disclaimers | join(' ') }}<br>
+  Generated {{ generated_at }} &middot; ZoningIQ&trade; v{{ result.version or '1.0.0' }}.
+  <span class="noprint">Use browser print to save as PDF.</span>
+</footer>
+</body>
+</html>

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZoningIQ - what can I actually build here?</title>
+<link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="logo">ZoningIQ&trade;</div>
+  <div class="tagline">Parcel-level zoning &amp; entitlement feasibility</div>
+  <a class="doclink" href="/docs" target="_blank">API docs</a>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>What can I actually build here?</h1>
+    <p>Address in. Cited answer out. Every claim carries a source, an effective date, and a verification status.</p>
+  </section>
+
+  <section class="card">
+    <form id="analyze-form">
+      <div class="grid">
+        <label>Street address <input name="address" placeholder="200 N Spring St" autocomplete="off"></label>
+        <label>City <input name="city" placeholder="Los Angeles"></label>
+        <label>State <input name="state" placeholder="CA" maxlength="2"></label>
+        <label>APN / parcel ID <input name="apn" placeholder="DEMO-LA-001"></label>
+        <label>Jurisdiction override <input name="jurisdiction" placeholder="Los Angeles"></label>
+        <label>Zone override <input name="zone_code_override" placeholder="R1"></label>
+      </div>
+      <div class="grid">
+        <label>Intended use
+          <select name="intended_use">
+            <option>ADU</option><option>Duplex</option><option>Triplex</option>
+            <option>Short-term rental</option><option>Addition</option>
+            <option>Home office</option><option>Accessory structure</option>
+          </select>
+        </label>
+        <label>Proposed structure
+          <select name="proposed_structure">
+            <option value="detached_adu">Detached ADU</option>
+            <option value="attached_adu">Attached ADU</option>
+            <option value="addition">Addition</option>
+            <option value="duplex">Duplex</option>
+            <option value="triplex">Triplex</option>
+            <option value="accessory_structure">Accessory structure</option>
+            <option value="home_office">Home office</option>
+            <option value="other">Other</option>
+          </select>
+        </label>
+      </div>
+      <details>
+        <summary>Proposed scope &amp; agent claims (optional)</summary>
+        <div class="grid">
+          <label>Proposed sf <input type="number" name="proposed_sf" step="any"></label>
+          <label>Stories <input type="number" name="stories" step="any"></label>
+          <label>Height ft <input type="number" name="height_ft" step="any"></label>
+          <label>Lot area sf <input type="number" name="lot_area_sf" step="any"></label>
+          <label>Lot width ft <input type="number" name="lot_width_ft" step="any"></label>
+          <label>Lot depth ft <input type="number" name="lot_depth_ft" step="any"></label>
+          <label>Front setback ft <input type="number" name="front_setback_ft" step="any"></label>
+          <label>Side setback ft <input type="number" name="side_setback_ft" step="any"></label>
+          <label>Rear setback ft <input type="number" name="rear_setback_ft" step="any"></label>
+          <label>Existing primary sf <input type="number" name="existing_primary_sf" step="any"></label>
+        </div>
+        <label>Agent claims (one per line)<textarea name="agent_claims" rows="3" placeholder="&quot;You can add an ADU no problem&quot;"></textarea></label>
+      </details>
+      <div class="actions">
+        <button type="submit">Run feasibility analysis</button>
+        <button type="button" id="demo-btn" class="ghost">Load demo</button>
+      </div>
+    </form>
+    <div id="error" class="error" hidden></div>
+  </section>
+
+  <section id="results" class="card" hidden>
+    <div class="results-head">
+      <div>
+        <div class="eyebrow">Feasibility score</div>
+        <div class="score"><span id="score">--</span><small>/100</small></div>
+        <div id="score-label" class="muted"></div>
+      </div>
+      <div class="bandbox">
+        <div class="eyebrow">Confidence band</div>
+        <div id="band" class="band"></div>
+        <div id="parcel-line" class="muted"></div>
+        <div class="report-links">
+          <a id="report-link" href="#" target="_blank">One-page sheet</a>
+          <button id="print-btn" class="ghost small-btn">Print / save PDF</button>
+        </div>
+      </div>
+    </div>
+    <div id="gaps" class="callout warn" hidden></div>
+    <div id="envelope" class="callout"></div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="use" class="active">Use matrix</button>
+      <button data-tab="geometry">Geometry</button>
+      <button data-tab="adu">ADU / eligibility</button>
+      <button data-tab="precedent">Precedent</button>
+      <button data-tab="permits">Permits</button>
+      <button data-tab="changes">Code watch</button>
+      <button data-tab="claims">Claim check</button>
+      <button data-tab="sources">Sources</button>
+    </nav>
+    <div id="panels"></div>
+    <details class="disclaimers"><summary>Verification &amp; disclaimers</summary><ul id="disclaimers"></ul></details>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

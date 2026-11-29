@@ -1,0 +1,108 @@
+const form = document.getElementById('analyze-form');
+const errorBox = document.getElementById('error');
+const results = document.getElementById('results');
+const panels = document.getElementById('panels');
+let current = null;
+
+const numberFields = ['proposed_sf','stories','height_ft','lot_area_sf','lot_width_ft','lot_depth_ft','front_setback_ft','side_setback_ft','rear_setback_ft','existing_primary_sf'];
+const scopeFields = ['proposed_structure', ...numberFields];
+
+document.getElementById('demo-btn').addEventListener('click', () => {
+  const values = { address:'200 N Spring St', city:'Los Angeles', state:'CA', apn:'DEMO-LA-001', intended_use:'ADU', proposed_structure:'detached_adu', proposed_sf:900, stories:1, height_ft:16, lot_area_sf:5200, lot_width_ft:50, lot_depth_ft:104, side_setback_ft:4, rear_setback_ft:4, front_setback_ft:20, existing_primary_sf:1600, agent_claims:'You can definitely add an ADU and rent it on Airbnb.' };
+  for (const [key, value] of Object.entries(values)) {
+    const el = form.elements[key];
+    if (el) el.value = value;
+  }
+});
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  errorBox.hidden = true;
+  const data = new FormData(form);
+  const payload = {};
+  for (const [key, value] of data.entries()) {
+    if (typeof value === 'string' && value.trim() !== '') payload[key] = value.trim();
+  }
+  const scope = {};
+  for (const key of scopeFields) {
+    if (Object.prototype.hasOwnProperty.call(payload, key)) {
+      scope[key] = numberFields.includes(key) ? Number(payload[key]) : payload[key];
+      delete payload[key];
+    }
+  }
+  if (Object.keys(scope).length) payload.proposed_scope = scope;
+  try {
+    const response = await fetch('/api/analyze', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)
+    });
+    if (!response.ok) throw new Error((await response.json()).detail || response.statusText);
+    current = await response.json();
+    render(current);
+  } catch (err) {
+    errorBox.textContent = 'Analysis failed: ' + err.message;
+    errorBox.hidden = false;
+  }
+});
+
+function esc(value) {
+  return String(value ?? '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function pill(value) { return `<span class="pill ${esc(value)}">${esc(String(value).replaceAll('_',' '))}</span>`; }
+function table(head, rows) {
+  if (!rows.length) return '<p class="muted">No data available for this section.</p>';
+  return `<table><thead><tr>${head.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table>`;
+}
+function citationLine(c) {
+  const link = c.source_url ? ` <a href="${esc(c.source_url)}" target="_blank">source</a>` : '';
+  return `${esc(c.label)}${link}${c.section ? ' · '+esc(c.section) : ''}${c.effective_date ? ' · eff. '+esc(c.effective_date) : ''} <span class="pill ${esc(c.verification)}">${esc(c.verification)}</span>`;
+}
+
+function buildPanels(r) {
+  const use = table(['Use','Status','Code section','Citation'], r.use_matrix.rows.map(x=>`<tr><td>${esc(x.use)}</td><td>${pill(x.status)}</td><td>${esc(x.code_section)}</td><td class="small">${x.citation?citationLine(x.citation):''}</td></tr>`));
+  const geom = table(['Dimension','Limit','Proposed','Result','Margin','Source'], r.geometry.checks.map(x=>`<tr><td>${esc(x.dimension)}</td><td>${esc(x.limit)}</td><td>${esc(x.proposed)}</td><td>${pill(x.verdict)}</td><td>${esc(x.margin)}</td><td class="small">${x.citation?citationLine(x.citation):''}</td></tr>`));
+  const adu = table(['Rule','Requirement','Observed','Result','Source'], r.adu.checks.map(x=>`<tr><td>${esc(x.rule)}</td><td>${esc(x.requirement)}</td><td>${esc(x.observed)}</td><td>${pill(String(x.passed))}</td><td class="small">${x.citation?citationLine(x.citation):''}</td></tr>`));
+  const killers = r.adu.application_killers.length ? `<h3>Common application killers</h3><ul>${r.adu.application_killers.map(k=>`<li>${esc(k)}</li>`).join('')}</ul>` : '';
+  const prec = `<div class="callout"><strong>Band:</strong> ${r.precedent.approval_low!==null?Math.round(r.precedent.approval_low*100)+'–'+Math.round(r.precedent.approval_high*100)+'%':'not reported'} &middot; n=${r.precedent.sample_size} &middot; ${esc(r.precedent.confidence_label)}</div><p>${esc(r.precedent.brief)}</p>` + table(['Case','Type','Use','Outcome','Year','Similarity','Verification'], r.precedent.cases.map(c=>`<tr><td>${esc(c.case_number)}</td><td>${esc(c.case_type)}</td><td>${esc(c.requested_use)}</td><td>${esc(c.outcome)}</td><td>${esc(c.decision_year)}</td><td>${c.similarity.toFixed(2)}</td><td><span class="pill ${esc(c.verification)}">${esc(c.verification)}</span></td></tr>`));
+  const permits = `<p>${esc(r.permit_history.note)}</p>` + table(['Permit','Type','Status','Issued','Closed','Description'], r.permit_history.permits.map(p=>`<tr><td>${esc(p.permit_number)}</td><td>${esc(p.permit_type)}</td><td>${esc(p.status)}</td><td>${esc(p.issued_date)}</td><td>${esc(p.closed_date)}</td><td>${esc(p.description)}</td></tr>`));
+  const changes = r.change_watcher.changes.length ? table(['Ordinance','Status','Effective','Relevance','Summary'], r.change_watcher.changes.map(c=>`<tr><td>${esc(c.title)}</td><td>${esc(c.status)}</td><td>${esc(c.effective_on||c.changed_on)}</td><td>${esc(c.relevance)}</td><td>${esc(c.summary)}</td></tr>`)) : '<p class="muted">No watch items matched this parcel.</p>';
+  const claims = r.claim_checks.length ? table(['Claim','Assessment','Evidence'], r.claim_checks.map(c=>`<tr><td>${esc(c.claim)}</td><td>${esc(c.assessment)}</td><td>${esc(c.evidence)}</td></tr>`)) : '<p class="muted">No agent claims supplied.</p>';
+  const sources = table(['Source','Section','Effective','Verification'], r.sources.map(c=>`<tr><td>${citationLine(c)}</td><td>${esc(c.section)}</td><td>${esc(c.effective_date)}</td><td><span class="pill ${esc(c.verification)}">${esc(c.verification)}</span></td></tr>`));
+  return { use, geometry:geom+`<p class="small">${esc(r.geometry.plain_language)}</p>`, adu:adu+killers, precedent:prec, permits, changes, claims, sources };
+}
+
+function render(r) {
+  document.getElementById('score').textContent = r.scoring.score.toFixed(0);
+  document.getElementById('score-label').textContent = r.scoring.label + ' · ' + r.scoring.method;
+  document.getElementById('band').textContent = `${r.scoring.band_low.toFixed(0)}–${r.scoring.band_high.toFixed(0)}`;
+  const c = r.code_resolver;
+  document.getElementById('parcel-line').textContent = `${c.jurisdiction||'Jurisdiction not resolved'} · ${c.zone_code||'zone unknown'}${c.geocoding&&c.geocoding.matched_address?' · geocoded: '+c.geocoding.matched_address:''}`;
+  document.getElementById('envelope').textContent = r.buildable_envelope_summary;
+  const gaps = document.getElementById('gaps');
+  gaps.hidden = !c.data_gaps.length;
+  gaps.textContent = c.data_gaps.join(' ');
+  document.getElementById('report-link').href = `/api/report/${r.id}`;
+  document.getElementById('print-btn').onclick = () => {
+    const w = window.open(`/api/report/${r.id}`, '_blank');
+    if (w) w.onload = () => w.print();
+  };
+  document.getElementById('disclaimers').innerHTML = r.disclaimers.map(d=>`<li>${esc(d)}</li>`).join('');
+  const content = buildPanels(r);
+  panels.innerHTML = '';
+  for (const [key, html] of Object.entries(content)) {
+    const panel = document.createElement('div');
+    panel.className = 'panel';
+    panel.dataset.panel = key;
+    panel.hidden = key !== 'use';
+    panel.innerHTML = html;
+    panels.appendChild(panel);
+  }
+  for (const btn of document.querySelectorAll('#tabs button')) {
+    btn.onclick = () => {
+      document.querySelectorAll('#tabs button').forEach(b=>b.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelectorAll('.panel').forEach(p=>p.hidden = p.dataset.panel!==btn.dataset.tab);
+    };
+  }
+  results.hidden = false;
+  results.scrollIntoView({ behavior:'smooth', block:'start' });
+}
